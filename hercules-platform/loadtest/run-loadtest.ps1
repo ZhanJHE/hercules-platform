@@ -23,7 +23,7 @@ param(
     # 读路径门禁阈值：错误率 0.1% + P95 800ms
     #   依据：最近一轮报告读端点 p99 为 472ms 且错误率为 0，阈值留有余量。
     #   只对读端点设门禁——写端点在单账号下重复选课会按预期返回 409
-    #   （t_enrollment.uk_student_course 生效后），那是正确行为而非故障，故不纳入判定。
+    #   （t_enrollment.uk_student_offering 生效后），那是正确行为而非故障，故不纳入判定。
     [double]$MaxReadErrorPct = 0.1,
     [int]$MaxReadP95Ms = 800
 )
@@ -117,7 +117,7 @@ Write-Host "==> 结果数据：results\$stamp.jtl"
 
 # 7) 成败门禁：解析 JMeter dashboard 的 statistics.json，只对读端点判定
 #    （pct2ResTime = 95th 百分位；pct1/pct2/pct3 依次为 90/95/99）
-#    写端点不设门禁：单账号重复选课按预期返回 409（uk_student_course 生效后的正确行为）。
+#    写端点不设门禁：单账号重复选课按预期返回 409（uk_student_offering 生效后的正确行为）。
 $statsFile = Join-Path $reportDir "statistics.json"
 if (-not (Test-Path $statsFile)) {
     Write-Host "[警告] 未找到 statistics.json，跳过门禁判定"

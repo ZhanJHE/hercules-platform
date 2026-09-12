@@ -1,8 +1,7 @@
 package com.zhanjh.hercules.sync.convert;
 
-import com.zhanjh.hercules.model.Course;
+import com.zhanjh.hercules.model.CourseOffering;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -11,13 +10,14 @@ import java.time.format.DateTimeParseException;
 import java.util.Map;
 
 /**
- * t_course 行数据映射器（阶段 B）：把 canal flatMessage 携带的「列名 → 字符串值」行数据
- * 还原为 {@link Course} 领域对象，保证与进程内发布路径（应用侧直接序列化 Course）产出
- * 的值 JSON 字段结构一致——这是字段级 LWW 合并正确裁决的前提。
+ * t_course_offering 行数据映射器（学期模型重构，2026-09）：把 canal flatMessage 携带的
+ * 「列名 → 字符串值」行数据还原为 {@link CourseOffering} 领域对象，保证与进程内发布路径
+ * （应用侧直接序列化 CourseOffering）产出的值 JSON 字段结构一致——这是字段级 LWW
+ * 合并正确裁决的前提。
  *
  * <p>还原规则：
  * <ul>
- *   <li>canal flatMessage 的行数据一律为字符串：数值列 parseLong/parseInt/BigDecimal 还原，
+ *   <li>canal flatMessage 的行数据一律为字符串：数值列 parseLong/parseInteger 还原，
  *       解析失败该字段置 null（JsonUtil 以 NON_NULL 序列化，null 字段不出现在值 JSON 中，
  *       不参与合并，不会覆盖旧值的对应字段）；</li>
  *   <li>时间列 DATETIME(3) 按「含毫秒 / 不含毫秒 / ISO」三种格式依次尝试；</li>
@@ -27,9 +27,9 @@ import java.util.Map;
  * <p>线程安全性：仅静态纯函数，无状态，可并发调用。
  *
  * @author zhanjh
- * @since 0.0.1
+ * @since 0.1.0
  */
-public final class CourseRowMapper {
+public final class OfferingRowMapper {
 
     /** 兼容 canal 输出的 DATETIME(3) 字符串格式（按序尝试，含毫秒优先）。 */
     private static final DateTimeFormatter[] DATETIME_FORMATS = {
@@ -39,32 +39,32 @@ public final class CourseRowMapper {
     };
 
     /** 工具类，禁止实例化。 */
-    private CourseRowMapper() {
+    private OfferingRowMapper() {
     }
 
     /**
-     * 把 canal flatMessage 的单行数据还原为课程对象。
+     * 把 canal flatMessage 的单行数据还原为开课班次对象。
      *
      * @param row 列名 → 值字符串（update 事件的 after 镜像 / insert 的整行），不应为 null
-     * @return 课程对象；id 列缺失或非法时返回 null（调用方跳过该行）
+     * @return 班次对象；id 列缺失或非法时返回 null（调用方跳过该行）
      */
-    public static Course map(Map<String, String> row) {
-        Course course = new Course();
-        course.setId(parseLong(row.get("id")));
-        if (course.getId() == null) {
+    public static CourseOffering map(Map<String, String> row) {
+        CourseOffering offering = new CourseOffering();
+        offering.setId(parseLong(row.get("id")));
+        if (offering.getId() == null) {
             return null;
         }
-        course.setCourseCode(row.get("course_code"));
-        course.setCourseName(row.get("course_name"));
-        course.setTeacherName(row.get("teacher_name"));
-        course.setCredit(parseDecimal(row.get("credit")));
-        course.setCapacity(parseInteger(row.get("capacity")));
-        course.setEnrolled(parseInteger(row.get("enrolled")));
-        course.setScheduleJson(row.get("schedule_json"));
-        course.setPrerequisitesJson(row.get("prerequisites_json"));
-        course.setSyllabusUrl(row.get("syllabus_url"));
-        course.setUpdateTime(parseDateTime(row.get("update_time")));
-        return course;
+        offering.setCourseId(parseLong(row.get("course_id")));
+        offering.setSemesterId(parseLong(row.get("semester_id")));
+        offering.setTeacherId(parseLong(row.get("teacher_id")));
+        offering.setSectionNo(parseInteger(row.get("section_no")));
+        offering.setCapacity(parseInteger(row.get("capacity")));
+        offering.setEnrolled(parseInteger(row.get("enrolled")));
+        offering.setScheduleJson(row.get("schedule_json"));
+        offering.setLocation(row.get("location"));
+        offering.setStatus(parseInteger(row.get("status")));
+        offering.setUpdateTime(parseDateTime(row.get("update_time")));
+        return offering;
     }
 
     /**
@@ -93,23 +93,6 @@ public final class CourseRowMapper {
     private static Integer parseInteger(String value) {
         Long parsed = parseLong(value);
         return parsed == null ? null : parsed.intValue();
-    }
-
-    /**
-     * 宽松 DECIMAL 解析：null/空白/非法均返回 null。
-     *
-     * @param value 原始字符串，可 null
-     * @return BigDecimal 值或 null
-     */
-    private static BigDecimal parseDecimal(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-        try {
-            return new BigDecimal(value.trim());
-        } catch (NumberFormatException e) {
-            return null;
-        }
     }
 
     /**

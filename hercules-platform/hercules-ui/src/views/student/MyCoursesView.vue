@@ -10,7 +10,7 @@ import { useEnrollmentStore } from '@/stores/enrollment'
 
 const enrollmentStore = useEnrollmentStore()
 
-const CREDIT_CAP = 30 // 学分上限（培养方案数据未建模，暂按 30 学分展示进度）
+const CREDIT_CAP = 25 // 每生每学期选课学分上限（学期模型 2026-09：后端 EnrollmentService 权威校验同口径）
 
 onMounted(() => {
   void enrollmentStore.fetchMine()

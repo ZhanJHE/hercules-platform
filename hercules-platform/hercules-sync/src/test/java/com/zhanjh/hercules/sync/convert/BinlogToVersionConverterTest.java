@@ -15,6 +15,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -24,34 +25,37 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * BinlogToVersionConverter 单元测试（阶段 B）：以 Mockito 桩替代 CacheVersionMapper 与消费者，
- * 验证 canal flatMessage JSON → VersionedValue → 消费者的完整转换链。
+ * BinlogToVersionConverter 单元测试（阶段 B，学期模型重构 2026-09 适配）：以 Mockito 桩替代
+ * CacheVersionMapper 与消费者，验证 canal flatMessage JSON → VersionedValue → 消费者的完整转换链。
+ *
+ * <p>关注表已从 t_course 变为 t_course_offering（选课/退课的可变数据——容量/已选人数——
+ * 在班次表上，目录 t_course 为冷数据不走版本链）。
  *
  * <p>覆盖场景：
  * <ul>
- *   <li>{@code updateFlatMessageIsConvertedAndPublished}：UPDATE 消息 → 行还原为 Course、
- *       键为 course:{id}、时钟 = 存量 ⊕ node-1、时间戳取 binlog es；</li>
+ *   <li>{@code updateFlatMessageIsConvertedAndPublished}：UPDATE 消息 → 行还原为 CourseOffering、
+ *       键为 course:{offeringId}、时钟 = 存量 ⊕ node-1、时间戳取 binlog es；</li>
  *   <li>{@code multiRowMessagePublishesPerRow}：data 数组多行 → 逐行发布；</li>
- *   <li>{@code nonWatchedTableAndDdlAreSkipped}：非 hercules/t_course 表与 DDL 消息跳过；</li>
- *   <li>{@code deleteMessageIsIgnored}：DELETE 记 warn 忽略（课程无删除接口）；</li>
+ *   <li>{@code nonWatchedTableAndDdlAreSkipped}：非 hercules/t_course_offering 表与 DDL 消息跳过；</li>
+ *   <li>{@code deleteMessageIsIgnored}：DELETE 记 warn 忽略（班次无删除接口）；</li>
  *   <li>{@code storedClockIsIncrementedNotReplaced}：存量时钟 node-1:5 → incoming node-1:6（因果链保持）；</li>
  *   <li>{@code malformedJsonPropagatesForRetryDecision}：非法 JSON 异常向上传播（重试/跳过由监听器决定）。</li>
  * </ul>
  *
  * @author zhanjh
- * @since 0.0.1
+ * @since 0.1.0
  */
 @ExtendWith(MockitoExtension.class)
 class BinlogToVersionConverterTest {
 
-    /** 模拟 canal flatMessage：t_course UPDATE 单行（值均为字符串，与 canal 实际输出一致）。 */
+    /** 模拟 canal flatMessage：t_course_offering UPDATE 单行（值均为字符串，与 canal 实际输出一致）。 */
     private static final String FLAT_MESSAGE_UPDATE = """
-            {"data":[{"id":"1","course_code":"CS101","course_name":"程序设计基础","teacher_name":"张伟",
-              "credit":"3.0","capacity":"60","enrolled":"88","schedule_json":"{\\"day\\":1}",
-              "prerequisites_json":"[]","syllabus_url":"/syllabus/CS101.pdf","update_time":"2026-09-01 09:00:00"}],
+            {"data":[{"id":"1","course_id":"1","semester_id":"1","teacher_id":"3","section_no":"1",
+              "capacity":"120","enrolled":"88","schedule_json":"{\\"day\\":1,\\"sections\\":[5,6]}",
+              "location":"教学楼A-101","status":"1","update_time":"2026-09-01 09:00:00.123"}],
               "database":"hercules","es":1726000000000,"isDdl":false,
               "logfileName":"mysql-bin.000003","logfileOffset":1234,
-              "pkNames":["id"],"table":"t_course","type":"UPDATE"}""";
+              "pkNames":["id"],"table":"t_course_offering","type":"UPDATE"}""";
 
     /** Mockito 桩：t_cache_version 查询（存量时钟来源）。 */
     @Mock
@@ -75,7 +79,7 @@ class BinlogToVersionConverterTest {
     }
 
     /**
-     * 验证点：UPDATE flatMessage → 单个 VersionedValue——键 course:1、值 JSON 含还原后的课程字段、
+     * 验证点：UPDATE flatMessage → 单个 VersionedValue——键 course:1、值 JSON 含还原后的班次字段、
      * 时间戳 = binlog es、时钟为空存量 ⊕ node-1 = {"node-1":1}。
      */
     @Test
@@ -90,10 +94,11 @@ class BinlogToVersionConverterTest {
         VersionedValue value = captor.getValue();
         assertThat(value.key()).isEqualTo("course:1");
         assertThat(value.valueJson())
-                .contains("courseCode").contains("CS101")          // 列名蛇形 → 驼峰字段
-                .contains("courseName").contains("程序设计基础")
+                .contains("courseId").contains("1")               // 列名蛇形 → 驼峰字段
+                .contains("semesterId").contains("teacherId")
                 .contains("\"enrolled\":88")
-                .doesNotContain("credit\":null");                  // 数值列已还原，无 null 字段
+                .contains("\"capacity\":120")
+                .contains("scheduleJson").contains("location");   // 字符串列原样还原
         assertThat(value.nodeId()).isEqualTo("node-1");
         assertThat(value.timestamp()).isEqualTo(1726000000000L);   // binlog es 作为 LWW 时间戳
         assertThat(value.clock().toJson()).contains("\"node-1\":1");
@@ -106,9 +111,9 @@ class BinlogToVersionConverterTest {
     void multiRowMessagePublishesPerRow() throws Exception {
         when(cacheVersionMapper.selectOne(any())).thenReturn(null);
         String message = """
-                {"data":[{"id":"1","course_name":"A"},{"id":"2","course_name":"B"}],
+                {"data":[{"id":"1","course_id":"1","enrolled":"10"},{"id":"2","course_id":"2","enrolled":"20"}],
                  "database":"hercules","es":1726000000000,"isDdl":false,
-                 "pkNames":["id"],"table":"t_course","type":"UPDATE"}""";
+                 "pkNames":["id"],"table":"t_course_offering","type":"UPDATE"}""";
 
         int published = converter.onFlatMessage(message);
 
@@ -125,7 +130,7 @@ class BinlogToVersionConverterTest {
      */
     @Test
     void nonWatchedTableAndDdlAreSkipped() throws Exception {
-        String otherTable = FLAT_MESSAGE_UPDATE.replace("\"table\":\"t_course\"", "\"table\":\"t_user\"");
+        String otherTable = FLAT_MESSAGE_UPDATE.replace("\"table\":\"t_course_offering\"", "\"table\":\"t_user\"");
         String ddl = FLAT_MESSAGE_UPDATE.replace("\"isDdl\":false", "\"isDdl\":true");
 
         assertThat(converter.onFlatMessage(otherTable)).isZero();
@@ -134,7 +139,7 @@ class BinlogToVersionConverterTest {
     }
 
     /**
-     * 验证点：DELETE 消息记 warn 忽略（课程无删除接口，物理删除不应刷缓存）。
+     * 验证点：DELETE 消息记 warn 忽略（班次无删除接口，物理删除不应刷缓存）。
      */
     @Test
     void deleteMessageIsIgnored() throws Exception {
@@ -154,7 +159,7 @@ class BinlogToVersionConverterTest {
         stored.setCacheKey("course:1");
         stored.setNodeId("node-1");
         stored.setCurrentVersion(9L);
-        stored.setVectorClockJson(new VectorClock(java.util.Map.of("node-1", 5L)).toJson());
+        stored.setVectorClockJson(new VectorClock(Map.of("node-1", 5L)).toJson());
         when(cacheVersionMapper.selectOne(any())).thenReturn(stored);
 
         converter.onFlatMessage(FLAT_MESSAGE_UPDATE);

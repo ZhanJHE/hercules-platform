@@ -3,9 +3,9 @@ package com.zhanjh.hercules;
 import com.zhanjh.hercules.cache.core.CacheManager;
 import com.zhanjh.hercules.common.CacheKeys;
 import com.zhanjh.hercules.controller.DebugController;
-import com.zhanjh.hercules.mapper.CourseMapper;
+import com.zhanjh.hercules.mapper.CourseOfferingMapper;
 import com.zhanjh.hercules.model.CacheVersion;
-import com.zhanjh.hercules.model.Course;
+import com.zhanjh.hercules.model.CourseOffering;
 import com.zhanjh.hercules.sync.clock.ClockRelation;
 import com.zhanjh.hercules.sync.clock.VectorClock;
 import com.zhanjh.hercules.sync.model.VersionedValue;
@@ -18,7 +18,6 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.math.BigDecimal;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,20 +34,23 @@ import static org.mockito.Mockito.when;
  *
  * <p>现在 node-sim 取「存量时钟里 node-sim 的值 + 1」，因此连续调用必须始终判为 CONCURRENT。
  *
+ * <p>学期模型重构（2026-09）后，模拟对象为<b>开课班次</b>（CourseOffering），
+ * 模拟字段为<b>容量</b>（capacity，与真实写路径同表 t_course_offering）。
+ *
  * @author zhanjh
- * @since 0.0.1
+ * @since 0.1.0
  */
 @ExtendWith(MockitoExtension.class)
 class DebugControllerTest {
 
-    /** 被测课程 ID。 */
-    private static final long COURSE_ID = 7L;
+    /** 被测班次 ID。 */
+    private static final long OFFERING_ID = 7L;
 
     /** 模拟节点标识（与 DebugController 内部常量一致）。 */
     private static final String SIM_NODE = "node-sim";
 
     @Mock
-    private CourseMapper courseMapper;
+    private CourseOfferingMapper offeringMapper;
 
     @Mock
     private VersionReader versionReader;
@@ -64,23 +66,23 @@ class DebugControllerTest {
 
     @BeforeEach
     void setUp() {
-        controller = new DebugController(courseMapper, versionReader, producer, cacheManager);
+        controller = new DebugController(offeringMapper, versionReader, producer, cacheManager);
     }
 
     /**
-     * 构造课程对象（只用到重命名相关的字段）。
+     * 构造班次对象（只用到容量相关字段）。
      *
-     * @return 课程
+     * @return 班次
      */
-    private static Course course() {
-        Course course = new Course();
-        course.setId(COURSE_ID);
-        course.setCourseCode("CS101");
-        course.setCourseName("程序设计基础");
-        course.setCredit(new BigDecimal("3.0"));
-        course.setEnrolled(10);
-        course.setCapacity(50);
-        return course;
+    private static CourseOffering offering() {
+        CourseOffering offering = new CourseOffering();
+        offering.setId(OFFERING_ID);
+        offering.setCourseId(1L);
+        offering.setSemesterId(1L);
+        offering.setTeacherId(1L);
+        offering.setCapacity(120);
+        offering.setEnrolled(87);
+        return offering;
     }
 
     /**
@@ -91,7 +93,7 @@ class DebugControllerTest {
      */
     private static CacheVersion storedVersion(String clockJson) {
         CacheVersion version = new CacheVersion();
-        version.setCacheKey(CacheKeys.course(COURSE_ID));
+        version.setCacheKey(CacheKeys.course(OFFERING_ID));
         version.setNodeId("node-1");
         version.setCurrentVersion(2L);
         version.setVectorClockJson(clockJson);
@@ -108,10 +110,10 @@ class DebugControllerTest {
      * @return 本次调用发布的版本值
      */
     private VersionedValue simulate(String storedClockJson) {
-        when(courseMapper.selectById(COURSE_ID)).thenReturn(course());
-        when(versionReader.find(CacheKeys.course(COURSE_ID))).thenReturn(
+        when(offeringMapper.selectById(OFFERING_ID)).thenReturn(offering());
+        when(versionReader.find(CacheKeys.course(OFFERING_ID))).thenReturn(
                 storedClockJson == null ? Optional.empty() : Optional.of(storedVersion(storedClockJson)));
-        controller.simulateConflict(new DebugController.SimulateConflictRequest(COURSE_ID, "并发改名"));
+        controller.simulateConflict(new DebugController.SimulateConflictRequest(OFFERING_ID, 220));
 
         ArgumentCaptor<VersionedValue> captor = ArgumentCaptor.forClass(VersionedValue.class);
         verify(producer, atLeastOnce()).publish(captor.capture());
@@ -166,16 +168,16 @@ class DebugControllerTest {
     }
 
     /**
-     * 验证点：该课程从没有过真实写入、没有存量版本记录时，没有可冲突的对象，
+     * 验证点：该班次从没有过真实写入、没有存量版本记录时，没有可冲突的对象，
      * 判定为 AFTER（按新版本直接应用），响应里要如实说明"不是并发"，不能谎报为已合并。
      */
     @Test
     void noStoredVersionReportsAfterInsteadOfConflict() {
-        when(courseMapper.selectById(COURSE_ID)).thenReturn(course());
-        when(versionReader.find(CacheKeys.course(COURSE_ID))).thenReturn(Optional.empty());
+        when(offeringMapper.selectById(OFFERING_ID)).thenReturn(offering());
+        when(versionReader.find(CacheKeys.course(OFFERING_ID))).thenReturn(Optional.empty());
 
         var response = controller.simulateConflict(
-                new DebugController.SimulateConflictRequest(COURSE_ID, "并发改名"));
+                new DebugController.SimulateConflictRequest(OFFERING_ID, 220));
 
         assertThat(response.data().get("relation")).isEqualTo("AFTER");
         assertThat((String) response.data().get("effect")).contains("不是并发");
@@ -187,12 +189,12 @@ class DebugControllerTest {
      */
     @Test
     void concurrentResponseDescribesMergeEffect() {
-        when(courseMapper.selectById(COURSE_ID)).thenReturn(course());
-        when(versionReader.find(CacheKeys.course(COURSE_ID)))
+        when(offeringMapper.selectById(OFFERING_ID)).thenReturn(offering());
+        when(versionReader.find(CacheKeys.course(OFFERING_ID)))
                 .thenReturn(Optional.of(storedVersion("{\"node-1\":3}")));
 
         var response = controller.simulateConflict(
-                new DebugController.SimulateConflictRequest(COURSE_ID, "并发改名"));
+                new DebugController.SimulateConflictRequest(OFFERING_ID, 220));
 
         assertThat(response.data().get("relation")).isEqualTo("CONCURRENT");
         assertThat((String) response.data().get("effect")).contains("字段级合并");

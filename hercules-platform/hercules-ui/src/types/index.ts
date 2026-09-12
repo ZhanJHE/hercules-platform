@@ -5,9 +5,12 @@
  * @since 0.1.0
  */
 
-/** 课程实体（t_course / GET /courses）。 */
+/** 课程视图（班次 × 目录 × 教师；GET /courses 与 /courses/{id} 的 data）。
+ *  id 为开课班次 id（t_course_offering.id），courseId/semesterId 为目录/学期关联字段。 */
 export interface Course {
   id: number
+  courseId: number
+  semesterId: number
   courseCode: string
   courseName: string
   teacherName?: string
@@ -20,16 +23,16 @@ export interface Course {
   updateTime?: string
 }
 
-/** 选课记录实体（t_enrollment）。 */
+/** 选课记录实体（t_enrollment，offeringId 指向开课班次 id）。 */
 export interface Enrollment {
   id: number
   studentId: number
-  courseId: number
+  offeringId: number
   status: number // 0 预选 / 1 已选 / 2 退选
   createTime?: string
   updateTime?: string
   /** mine 接口为 enrollment 明细；课程信息前端经 courseStore 补齐 */
-  courseIdCourse?: Course
+  offeringCourse?: Course
 }
 
 /** 分页结果（PageResult&lt;T&gt;）。 */

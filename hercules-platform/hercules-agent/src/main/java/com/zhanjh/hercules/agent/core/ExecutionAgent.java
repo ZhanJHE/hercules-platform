@@ -1,7 +1,7 @@
 package com.zhanjh.hercules.agent.core;
 
 import com.zhanjh.hercules.common.BusinessException;
-import com.zhanjh.hercules.model.Course;
+import com.zhanjh.hercules.model.CourseView;
 import com.zhanjh.hercules.model.agent.AgentContext;
 import com.zhanjh.hercules.agent.port.CourseQueryPort;
 import com.zhanjh.hercules.agent.port.EnrollmentPort;
@@ -56,7 +56,7 @@ public class ExecutionAgent {
      * 确认执行选课。
      *
      * @param ctx      对话上下文（studentId 来自 JWT）
-     * @param courseId 待选课程主键（来自上一步冲突校验通过的请求）
+     * @param courseId 待选开课班次主键（来自上一步冲突校验通过的请求）
      * @return 执行结果（从不为 null）
      */
     public ExecOutcome confirmEnroll(AgentContext ctx, Long courseId) {
@@ -65,7 +65,7 @@ public class ExecutionAgent {
         }
         try {
             Long enrollmentId = enrollmentPort.enroll(ctx.studentId(), courseId);
-            Course course = courseQueryPort.detail(courseId);
+            CourseView course = courseQueryPort.detail(courseId);
             String name = course == null || course.getCourseName() == null ? String.valueOf(courseId) : course.getCourseName();
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("enrollmentId", enrollmentId);

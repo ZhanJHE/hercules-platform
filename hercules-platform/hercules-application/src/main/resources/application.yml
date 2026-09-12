@@ -77,9 +77,19 @@ hercules:
     refresh-ttl: 7d        # Refresh Token（Redis）有效期
     demo-student-count: 3  # 演示学生账号数 st001~st{N}（压测部署经环境变量调大）
     # secret 必须配置在 application-local.yml（gitignore，≥32 字节），缺失将拒绝启动
+  semester:
+    # ===== 学期模型（2026-09）：当前学期解析 =====
+    # auto：按系统时间落在 [enroll_start, enroll_end] 选课窗口解析；窗口外（假期）回退最近未来学期
+    # fixed：固定返回指定学期（测试环境用，避免 H2 夹具静态日期与运行日期漂移）
+    mode: auto
+    # fixed-id: 1
   loadtest:
     seed: false            # 压测数据播种开关（仅压测部署开启，见 LoadTestSeeder）
     course-count: 5000     # 压测课程目标数量（LOADTEST-* 前缀）
+  testdata:
+    seed: false            # 测试库数据播种开关（2000 学生/8 学期/13 万选课，见 TestDataSeeder）
+    dir: tools/data-gen/output  # 生成器输出目录（容器经 /app/data 挂载，见 docker-compose.yml）
+    student-password: "123456"  # 学生账号统一密码（仅启动期内存存在，BCrypt 后入库）
   cache:
     local-ttl: 60s         # Caffeine L1 固定 TTL
     remote-ttl: 300s       # Redis L2 详情键 TTL

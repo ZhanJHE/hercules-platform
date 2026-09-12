@@ -23,7 +23,8 @@ services:
       retries: 20
 
   redis:
-    image: ${DOCKER_MIRROR:-docker.m.daocloud.io}/library/redis:7-alpine
+    # 阶段 E（RAG 向量检索）前置：Redis Stack（内置 RediSearch + 向量索引），端口仍为 6379，L2 语义不变
+    image: ${DOCKER_MIRROR:-docker.m.daocloud.io}/redis/redis-stack-server:latest
     container_name: hercules-redis
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -48,6 +49,10 @@ services:
       HERCULES_AUTH_DEMO_STUDENT_COUNT: "60"     # 压测登录账号池 st001~st060
       HERCULES_LOADTEST_SEED: "true"             # 启动时播种 5000 门压测课程
       HERCULES_LOADTEST_COURSE_COUNT: "5000"
+      # ===== 学期模型（2026-09）：测试库数据播种（2000 学生/8 学期/约 11.7 万选课）=====
+      # 数据源 = tools/data-gen 生成器产物，经下方卷挂载到 /app/data；开关关闭时仅演示种子
+      HERCULES_TESTDATA_SEED: "true"
+      HERCULES_TESTDATA_DIR: /app/data
       SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "40"   # 阶段H-4压测实证：20连接在150写并发下饱和(waiting=116)
       # ===== 阶段 B：真实 Binlog 同步链 =====
       HERCULES_SYNC_TRANSPORT: canal-mq                        # 事务内不再发布版本事件，由 binlog 链路触发刷缓存
@@ -69,6 +74,7 @@ services:
     mem_limit: 3g                    # JVM(2g堆)+元空间+堆外+线程栈的预算上限，隔离与 gateway/MySQL 的邻居效应
     volumes:
       - hercules-app-logs:/app/logs  # 日志落盘（logback 滚动文件 + 认证审计）
+      - ../../tools/data-gen/output:/app/data:ro  # 测试库数据（TestDataSeeder 读取；生成器产物，gitignore）
     healthcheck:
       test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8080'"]
       interval: 10s
@@ -172,7 +178,8 @@ services:
       canal.instance.dbUsername: canal
       canal.instance.dbPassword: canal
       canal.instance.connectionCharset: UTF-8
-      canal.instance.filter.regex: "hercules\\.t_course"
+      # 学期模型（2026-09）：版本链关注表从 t_course 变为 t_course_offering（容量/已选人数所在表）
+      canal.instance.filter.regex: "hercules\\.t_course_offering"
       # MQ 模式：canal 直接投递 RocketMQ，应用侧不依赖 canal client
       canal.serverMode: rocketmq
       canal.mq.servers: rocketmq-namesrv:9876

@@ -3,7 +3,7 @@ package com.zhanjh.hercules.sync.convert;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.zhanjh.hercules.common.CacheKeys;
 import com.zhanjh.hercules.common.JsonUtil;
-import com.zhanjh.hercules.model.Course;
+import com.zhanjh.hercules.model.CourseOffering;
 import com.zhanjh.hercules.model.sync.BinlogEntry;
 import com.zhanjh.hercules.model.sync.ChangeType;
 import com.zhanjh.hercules.sync.clock.VectorClock;
@@ -21,19 +21,23 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Binlog 消息转换器（阶段 B）：canal flatMessage JSON → {@link BinlogEntry} → {@link VersionedValue}
- * → 现有 {@link VersionChangeConsumer}。同步链的传输替换点——下游判定/合并/落版本表逻辑零改动。
+ * Binlog 消息转换器（阶段 B，学期模型重构 2026-09 适配）：canal flatMessage JSON →
+ * {@link BinlogEntry} → {@link VersionedValue} → 现有 {@link VersionChangeConsumer}。
+ * 同步链的传输替换点——下游判定/合并/落版本表逻辑零改动。
  *
  * <p>处理流程：
  * <ol>
- *   <li>解析 flatMessage：跳过 DDL；非 hercules.t_course（双重校验，与 canal 过滤正则互为兜底）跳过；</li>
- *   <li>逐行（data 数组可能含多行）构建 {@link BinlogEntry}；DELETE 记 warn 忽略（课程无删除接口，
+ *   <li>解析 flatMessage：跳过 DDL；非 hercules.t_course_offering（双重校验，与 canal 过滤正则互为兜底）跳过；</li>
+ *   <li>逐行（data 数组可能含多行）构建 {@link BinlogEntry}；DELETE 记 warn 忽略（班次无删除接口，
  *       物理删除属数据治理异常，不应静默刷缓存）；</li>
- *   <li>{@link CourseRowMapper} 还原课程对象 → 拼接 cache_key {@code course:{id}} →
+ *   <li>{@link OfferingRowMapper} 还原班次对象 → 拼接 cache_key {@code course:{id}}（id=班次 id）→
  *       时钟 = 存量时钟（VersionReader）⊕ 本节点自增（与进程内发布路径语义一致）→
  *       时间戳取 binlog 事件执行时间（es，充当下次 LWW 裁决的新值时间）；</li>
  *   <li>交给 {@link VersionChangeConsumer#onMessage}——AFTER 应用 / 幂等丢弃 / 并发合并。</li>
  * </ol>
+ *
+ * <p>学期模型重构后关注表从 t_course 变为 t_course_offering：选课/退课的可变数据
+ * （容量/已选人数/时间/状态）在班次表上，目录（t_course）为冷数据不走版本链。
  *
  * <p>幂等与顺序：canal 投递为 at-least-once，同一 (表, 主键) 经 partitionHash 落同一队列保序；
  * 重复/回放消息因时钟判定为 EQUAL/BEFORE 被消费端丢弃。消费失败由监听器层
@@ -50,10 +54,10 @@ public class BinlogToVersionConverter {
 
     private static final Logger log = LoggerFactory.getLogger(BinlogToVersionConverter.class);
 
-    /** 关注的库名：与 canal 过滤正则（hercules\.t_course）一致，代码侧再校验一次。 */
+    /** 关注的库名：与 canal 过滤正则（hercules\.t_course_offering）一致，代码侧再校验一次。 */
     private static final String WATCHED_DATABASE = "hercules";
-    /** 关注的表名：版本链仅覆盖课程详情键。 */
-    private static final String WATCHED_TABLE = "t_course";
+    /** 关注的表名：版本链仅覆盖班次详情键（course:{id}，id=班次 id）。 */
+    private static final String WATCHED_TABLE = "t_course_offering";
 
     /** 版本变更消费者：转换结果的最终处理者（判定/合并/刷缓存/落版本表）。 */
     private final VersionChangeConsumer consumer;
@@ -146,20 +150,20 @@ public class BinlogToVersionConverter {
      */
     private boolean publish(BinlogEntry entry) {
         if (entry.getType() == ChangeType.DELETE) {
-            // 课程无删除接口；物理删除行不应刷缓存（下次读取 404 由回源路径自然呈现）
+            // 班次无删除接口；物理删除行不应刷缓存（下次读取 404 由回源路径自然呈现）
             log.warn("[hercules-sync] ignore DELETE binlog for {}.{} row={} (no delete API expected)",
                     entry.getDatabase(), entry.getTable(), entry.getData());
             return false;
         }
-        Course course = CourseRowMapper.map(entry.getData());
-        if (course == null) {
-            log.warn("[hercules-sync] cannot map binlog row to course (missing/invalid id), position={}", entry.getPosition());
+        CourseOffering offering = OfferingRowMapper.map(entry.getData());
+        if (offering == null) {
+            log.warn("[hercules-sync] cannot map binlog row to offering (missing/invalid id), position={}", entry.getPosition());
             return false;
         }
-        String key = CacheKeys.course(course.getId());
-        // 存量时钟 ⊕ 本节点自增：与进程内发布路径（EnrollmentService.publishCourseVersion）语义一致
+        String key = CacheKeys.course(offering.getId());
+        // 存量时钟 ⊕ 本节点自增：与进程内发布路径（EnrollmentService.publishOfferingVersion）语义一致
         VectorClock clock = versionReader.loadClock(key).increment(syncProps.getNodeId());
-        consumer.onMessage(new VersionedValue(key, JsonUtil.toJson(course),
+        consumer.onMessage(new VersionedValue(key, JsonUtil.toJson(offering),
                 syncProps.getNodeId(), entry.getExecuteTime(), clock));
         return true;
     }

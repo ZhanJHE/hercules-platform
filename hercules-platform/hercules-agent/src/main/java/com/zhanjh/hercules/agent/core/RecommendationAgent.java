@@ -2,7 +2,7 @@ package com.zhanjh.hercules.agent.core;
 
 import com.zhanjh.hercules.agent.port.CourseQueryPort;
 import com.zhanjh.hercules.agent.port.EnrollmentPort;
-import com.zhanjh.hercules.model.Course;
+import com.zhanjh.hercules.model.CourseView;
 import com.zhanjh.hercules.model.agent.AgentContext;
 import org.springframework.stereotype.Component;
 
@@ -80,13 +80,13 @@ public class RecommendationAgent {
     /**
      * 单门候选课程的推荐条目。
      *
-     * @param course    课程对象
+     * @param course    课程视图（id 为开课班次 id）
      * @param conflicted 是否与学生已选冲突（true 不推荐）
      * @param conflicts  冲突明细
      * @author zhanjh
-     * @since 0.0.1
+     * @since 0.1.0
      */
-    public record Recommendation(Course course, boolean conflicted, List<String> conflicts) {
+    public record Recommendation(CourseView course, boolean conflicted, List<String> conflicts) {
     }
 
     /**
@@ -108,15 +108,15 @@ public class RecommendationAgent {
         }
         String keyword = stripIntentWords(message);
 
-        List<Course> candidates = courseQueryPort.search(keyword, 20);
+        List<CourseView> candidates = courseQueryPort.search(keyword, 20);
         if (candidates.isEmpty() && keyword != null && !keyword.isBlank()) {
             // 关键词过严（剥离意图词后仅剩零散单字）时回退全量候选，推荐链不空手而归
             candidates = courseQueryPort.search("", 20);
         }
-        List<Course> mine = ctx.isStudent() ? enrollmentPort.myEnrolledCourses(ctx.studentId()) : List.of();
+        List<CourseView> mine = ctx.isStudent() ? enrollmentPort.myEnrolledCourses(ctx.studentId()) : List.of();
 
         List<Recommendation> recommendations = new ArrayList<>();
-        for (Course candidate : candidates) {
+        for (CourseView candidate : candidates) {
             if (creditFilter != null && (candidate.getCredit() == null
                     || candidate.getCredit().compareTo(creditFilter) != 0)) {
                 continue;
@@ -159,7 +159,7 @@ public class RecommendationAgent {
         StringBuilder sb = new StringBuilder();
         if (ctx.isStudent()) {
             sb.append("学生已选课程：");
-            List<Course> mine = enrollmentPort.myEnrolledCourses(ctx.studentId());
+            List<CourseView> mine = enrollmentPort.myEnrolledCourses(ctx.studentId());
             if (mine.isEmpty()) {
                 sb.append("暂无");
             } else {

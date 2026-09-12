@@ -34,7 +34,7 @@ export const useEnrollmentStore = defineStore('enrollment', {
         this.myEnrollments = await apiMyEnrollments()
         const courses: Course[] = []
         for (const enrollment of this.activeEnrollments) {
-          const course = await getCourse(enrollment.courseId)
+          const course = await getCourse(enrollment.offeringId)
           courses.push(course)
         }
         this.myCourses = courses
@@ -42,10 +42,10 @@ export const useEnrollmentStore = defineStore('enrollment', {
         this.loading = false
       }
     },
-    async enroll(courseId: number): Promise<Enrollment> {
+    async enroll(offeringId: number): Promise<Enrollment> {
       this.enrolling = true
       try {
-        const created = await apiEnroll(courseId)
+        const created = await apiEnroll(offeringId)
         // 单向依赖：选课成功后刷新课程列表容量
         await useCourseStore().fetchList()
         await this.fetchMine()
@@ -54,8 +54,8 @@ export const useEnrollmentStore = defineStore('enrollment', {
         this.enrolling = false
       }
     },
-    async withdraw(courseId: number): Promise<Enrollment> {
-      const withdrawn = await apiWithdraw(courseId)
+    async withdraw(offeringId: number): Promise<Enrollment> {
+      const withdrawn = await apiWithdraw(offeringId)
       await useCourseStore().fetchList()
       await this.fetchMine()
       return withdrawn

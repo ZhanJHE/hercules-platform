@@ -9,7 +9,7 @@ import com.zhanjh.hercules.agent.core.SchedulingAgent;
 import com.zhanjh.hercules.agent.port.CourseQueryPort;
 import com.zhanjh.hercules.agent.port.EnrollmentPort;
 import com.zhanjh.hercules.agent.support.AgentTraceWriter;
-import com.zhanjh.hercules.model.Course;
+import com.zhanjh.hercules.model.CourseView;
 import com.zhanjh.hercules.model.agent.AgentContext;
 import com.zhanjh.hercules.model.agent.AgentType;
 import reactor.core.publisher.Flux;
@@ -144,7 +144,7 @@ public class AgentOrchestrator {
         if (ref == null) {
             return text("请告诉我要选的课程名称或编号，例如：帮我选 CS101，或帮我选《数据结构》。", null);
         }
-        List<Course> matches = resolve(ref);
+        List<CourseView> matches = resolve(ref);
         if (matches.isEmpty()) {
             return text("没有找到对应的课程。可以用「推荐课程」浏览当前可选列表。", null);
         }
@@ -154,8 +154,8 @@ public class AgentOrchestrator {
                     .append(c.getCourseName()).append("（").append(c.getCredit()).append("学分）\n"));
             return text(sb.toString(), null);
         }
-        Course course = matches.get(0);
-        List<Course> mine = ctx.isStudent() ? enrollmentPort.myEnrolledCourses(ctx.studentId()) : List.of();
+        CourseView course = matches.get(0);
+        List<CourseView> mine = ctx.isStudent() ? enrollmentPort.myEnrolledCourses(ctx.studentId()) : List.of();
         SchedulingAgent.ConflictCheck check = schedulingAgent.check(course, mine);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("intent", "ENROLL");
@@ -241,17 +241,17 @@ public class AgentOrchestrator {
      * @param ref 课程线索
      * @return 匹配课程列表（空 = 未找到）
      */
-    private List<Course> resolve(RoutingAgent.CourseRef ref) {
+    private List<CourseView> resolve(RoutingAgent.CourseRef ref) {
         if (ref.id() != null) {
-            Course course = courseQueryPort.detail(ref.id());
+            CourseView course = courseQueryPort.detail(ref.id());
             return course == null ? List.of() : List.of(course);
         }
         String term = ref.code() != null ? ref.code() : ref.name();
-        List<Course> candidates = courseQueryPort.search(term, 10);
+        List<CourseView> candidates = courseQueryPort.search(term, 10);
         if (candidates.isEmpty()) {
             return List.of();
         }
-        List<Course> exact = candidates.stream()
+        List<CourseView> exact = candidates.stream()
                 .filter(c -> (ref.code() != null && ref.code().equalsIgnoreCase(c.getCourseCode()))
                         || (ref.name() != null && ref.name().equals(c.getCourseName())))
                 .toList();

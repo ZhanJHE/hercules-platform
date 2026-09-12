@@ -3,7 +3,7 @@ package com.zhanjh.hercules.controller;
 import com.zhanjh.hercules.common.BusinessException;
 import com.zhanjh.hercules.common.PageResult;
 import com.zhanjh.hercules.common.R;
-import com.zhanjh.hercules.model.Course;
+import com.zhanjh.hercules.model.CourseView;
 import com.zhanjh.hercules.service.CourseService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -50,25 +50,26 @@ public class CourseController {
     }
 
     /**
-     * 课程分页列表。
+     * 课程分页列表（当前学期，学期模型重构 2026-09）。
      *
      * <p>请求示例：{@code GET /api/v1/courses?page=1&size=10&keyword=数据结构}
-     * <br>响应示例（data 为自定义分页结构，非 MyBatis-Plus Page）：
+     * <br>响应示例（data 为自定义分页结构，非 MyBatis-Plus Page；id 为<b>开课班次 id</b>，
+     * 另含 courseId/semesterId 两个目录/学期字段）：
      * <pre>{@code
-     * {"code":0,"message":"ok","data":{"total":25,"current":1,"size":10,
-     *  "records":[{"id":1,"courseCode":"CS101","courseName":"...","enrolled":30,"capacity":60}]}}
+     * {"code":0,"message":"ok","data":{"total":50,"current":1,"size":10,
+     *  "records":[{"id":1,"courseId":1,"semesterId":1,"courseCode":"CS101","courseName":"...","enrolled":87,"capacity":120}]}}
      * }</pre>
      *
      * @param page    页码，缺省 1，必须 ≥ 1
      * @param size    每页条数，缺省 10，必须在 1~{@value #MAX_PAGE_SIZE} 之间
      * @param keyword 可选关键字，匹配课程名/课程编号/教师名三列（OR LIKE）；缺省时全量分页
-     * @return 统一响应体，data 为 PageResult&lt;Course&gt;
+     * @return 统一响应体，data 为 PageResult&lt;CourseView&gt;
      * @throws BusinessException code=400（HTTP 400），page &lt; 1 或 size 越界时抛出
      */
     @GetMapping
-    public R<PageResult<Course>> list(@RequestParam(defaultValue = "1") int page,
-                                      @RequestParam(defaultValue = "10") int size,
-                                      @RequestParam(required = false) String keyword) {
+    public R<PageResult<CourseView>> list(@RequestParam(defaultValue = "1") int page,
+                                          @RequestParam(defaultValue = "10") int size,
+                                          @RequestParam(required = false) String keyword) {
         // 分页边界校验：显式 400 拒绝而非静默截断，杜绝 size 大值单页拉全表（遗留事项清理）
         if (page < 1) {
             throw new BusinessException(400, "page 必须 >= 1");
@@ -80,18 +81,18 @@ public class CourseController {
     }
 
     /**
-     * 课程详情。
+     * 课程详情（id 为开课班次 id）。
      *
      * <p>请求示例：{@code GET /api/v1/courses/1}
-     * <br>响应示例：{@code {"code":0,"message":"ok","data":{"id":1,...}}}
+     * <br>响应示例：{@code {"code":0,"message":"ok","data":{"id":1,"courseId":1,"semesterId":1,...}}}
      *
-     * @param id 课程 ID（路径变量）
-     * @return 统一响应体，data 为课程对象
-     * @throws BusinessException code=404（HTTP 404），课程 ID 不存在时抛出
+     * @param id 开课班次 ID（路径变量）
+     * @return 统一响应体，data 为课程视图
+     * @throws BusinessException code=404（HTTP 404），班次 ID 不存在时抛出
      */
     @GetMapping("/{id}")
-    public R<Course> detail(@PathVariable Long id) {
-        Course course = courseService.getCourse(id);
+    public R<CourseView> detail(@PathVariable Long id) {
+        CourseView course = courseService.getCourse(id);
         // 缓存层不缓存空值：此处拿到 null 即 DB 中也不存在，统一转 404 语义
         if (course == null) {
             throw new BusinessException(404, "课程不存在: " + id);

@@ -11,7 +11,7 @@ import com.zhanjh.hercules.agent.port.EnrollmentPort;
 import com.zhanjh.hercules.agent.support.AgentTraceWriter;
 import com.zhanjh.hercules.mapper.AgentTraceMapper;
 import com.zhanjh.hercules.model.AgentTrace;
-import com.zhanjh.hercules.model.Course;
+import com.zhanjh.hercules.model.CourseView;
 import com.zhanjh.hercules.model.agent.AgentContext;
 import com.zhanjh.hercules.model.agent.AgentType;
 import org.junit.jupiter.api.BeforeEach;
@@ -133,7 +133,7 @@ class AgentOrchestratorTest {
      */
     @Test
     void enrollChainWaitsForConfirmationThenExecutes() {
-        Course course = course(1L, "CS101", "程序设计基础");
+        CourseView course = course(1L, "CS101", "程序设计基础");
         when(courseQueryPort.search("CS101", 10)).thenReturn(List.of(course));
         when(enrollmentPort.myEnrolledCourses(20240001L)).thenReturn(List.of());
         when(enrollmentPort.enroll(20240001L, 1L)).thenReturn(77L);
@@ -157,8 +157,8 @@ class AgentOrchestratorTest {
      */
     @Test
     void enrollChainRejectsOnConflictAndNeverSetsPending() {
-        Course candidate = courseWithSchedule(1L, "CS101", "{\"day\":1,\"sections\":[5,6]}");
-        Course taken = courseWithSchedule(2L, "MA101", "{\"day\":1,\"sections\":[5,6]}");
+        CourseView candidate = courseWithSchedule(1L, "CS101", "{\"day\":1,\"sections\":[5,6]}");
+        CourseView taken = courseWithSchedule(2L, "MA101", "{\"day\":1,\"sections\":[5,6]}");
         when(courseQueryPort.search("CS101", 10)).thenReturn(List.of(candidate));
         when(enrollmentPort.myEnrolledCourses(20240001L)).thenReturn(List.of(taken));
 
@@ -220,11 +220,14 @@ class AgentOrchestratorTest {
     }
 
     /**
-     * 构造课程对象（schedule_json 以无排课信息占位，时间冲突在专门用例中给值）。
+     * 构造课程视图（id=开课班次 id，courseId=目录 id，semesterId=1；schedule 以无排课信息占位，
+     * 时间冲突在专门用例中给值）。
      */
-    private Course course(Long id, String code, String name) {
-        Course course = new Course();
+    private CourseView course(Long id, String code, String name) {
+        CourseView course = new CourseView();
         course.setId(id);
+        course.setCourseId(id);
+        course.setSemesterId(1L);
         course.setCourseCode(code);
         course.setCourseName(name);
         course.setCredit(new BigDecimal("3.0"));
@@ -234,10 +237,10 @@ class AgentOrchestratorTest {
     }
 
     /**
-     * 构造带排课信息的课程对象。
+     * 构造带排课信息的课程视图（同一学期，时间冲突判定的前提）。
      */
-    private Course courseWithSchedule(Long id, String code, String scheduleJson) {
-        Course course = course(id, code, "课程" + code);
+    private CourseView courseWithSchedule(Long id, String code, String scheduleJson) {
+        CourseView course = course(id, code, "课程" + code);
         course.setScheduleJson(scheduleJson);
         return course;
     }

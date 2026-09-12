@@ -5,29 +5,33 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 缓存键约定单元测试（遗留事项清理）：验证列表键的大小写归一、空白占位与键段转义。
+ * 缓存键约定单元测试（学期模型重构 2026-09 适配）：详情键、列表键的学期段、
+ * 大小写归一、空白占位与键段转义。
  *
  * <p>覆盖场景：
  * <ul>
- *   <li>详情键格式；</li>
+ *   <li>详情键 course:{offeringId} 与冷数据键 catalog:{courseId} / teacher:{teacherId}；</li>
  *   <li>无关键词（null/空白）→ "-" 占位；</li>
  *   <li>关键词 trim + 大小写归一（"Java"/"java" 命中同一键，MySQL 默认排序规则大小写不敏感，
  *       归一不改变语义、只消除键分裂）；</li>
+ *   <li>列表键带学期段：同页同词不同学期不共享缓存条目；</li>
  *   <li>":" 与 "%" 转义回归（防止键段碰撞）。</li>
  * </ul>
  *
  * @author zhanjh
- * @since 0.0.1
+ * @since 0.1.0
  */
 class CacheKeysTest {
 
     /**
-     * 验证点：详情键为 course:{id} 格式。
+     * 验证点：班次详情键为 course:{offeringId} 格式；目录/教师为短 TTL 冷数据键。
      */
     @Test
-    void detailKeyFollowsPrefixIdFormat() {
+    void detailKeysFollowPrefixIdFormat() {
         assertThat(CacheKeys.course(1L)).isEqualTo("course:1");
         assertThat(CacheKeys.course(39L)).isEqualTo("course:39");
+        assertThat(CacheKeys.catalog(1L)).isEqualTo("catalog:1");
+        assertThat(CacheKeys.teacher(3L)).isEqualTo("teacher:3");
     }
 
     /**
@@ -35,8 +39,8 @@ class CacheKeysTest {
      */
     @Test
     void nullOrBlankKeywordUsesDashPlaceholder() {
-        assertThat(CacheKeys.courseList(1, 10, null)).isEqualTo("course:list:1:10:-");
-        assertThat(CacheKeys.courseList(1, 10, "   ")).isEqualTo("course:list:1:10:-");
+        assertThat(CacheKeys.courseList(1, 10, null, 1L)).isEqualTo("course:list:1:10:-:1");
+        assertThat(CacheKeys.courseList(1, 10, "   ", 1L)).isEqualTo("course:list:1:10:-:1");
     }
 
     /**
@@ -44,9 +48,19 @@ class CacheKeysTest {
      */
     @Test
     void keywordIsTrimmedAndCaseNormalized() {
-        assertThat(CacheKeys.courseList(1, 10, "  Java ")).isEqualTo("course:list:1:10:java");
-        assertThat(CacheKeys.courseList(2, 10, "JAVA")).isEqualTo(CacheKeys.courseList(2, 10, "java"));
-        assertThat(CacheKeys.courseList(2, 10, "数据结构")).isEqualTo(CacheKeys.courseList(2, 10, "  数据结构  "));
+        assertThat(CacheKeys.courseList(1, 10, "  Java ", 1L)).isEqualTo("course:list:1:10:java:1");
+        assertThat(CacheKeys.courseList(2, 10, "JAVA", 1L)).isEqualTo(CacheKeys.courseList(2, 10, "java", 1L));
+        assertThat(CacheKeys.courseList(2, 10, "数据结构", 1L))
+                .isEqualTo(CacheKeys.courseList(2, 10, "  数据结构  ", 1L));
+    }
+
+    /**
+     * 验证点：列表键带学期段——同一页码/关键词在不同学期是不间缓存条目。
+     */
+    @Test
+    void listKeyCarriesSemesterSegment() {
+        assertThat(CacheKeys.courseList(1, 10, "java", 1L)).isNotEqualTo(CacheKeys.courseList(1, 10, "java", 2L));
+        assertThat(CacheKeys.courseList(1, 10, null, 3L)).isEqualTo("course:list:1:10:-:3");
     }
 
     /**
@@ -54,8 +68,8 @@ class CacheKeysTest {
      */
     @Test
     void colonAndPercentAreEscaped() {
-        assertThat(CacheKeys.courseList(1, 10, "a:1")).isEqualTo("course:list:1:10:a%3A1");
-        assertThat(CacheKeys.courseList(1, 10, "100%")).isEqualTo("course:list:1:10:100%25");
-        assertThat(CacheKeys.courseList(1, 10, "%3A")).isEqualTo("course:list:1:10:%253a");
+        assertThat(CacheKeys.courseList(1, 10, "a:1", 1L)).isEqualTo("course:list:1:10:a%3A1:1");
+        assertThat(CacheKeys.courseList(1, 10, "100%", 1L)).isEqualTo("course:list:1:10:100%25:1");
+        assertThat(CacheKeys.courseList(1, 10, "%3A", 1L)).isEqualTo("course:list:1:10:%253a:1");
     }
 }
