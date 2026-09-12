@@ -39,6 +39,8 @@ import java.util.concurrent.Future;
  * <ul>
  *   <li>开关 hercules.testdata.seed=true 时启动导入；幂等：t_semester 行数 ≥ 8 视为已播种，跳过；
  *       （H2 测试夹具 data.sql 只含 1 个学期，不会误判）；</li>
+ *   <li>全表 INSERT IGNORE：院系/专业/学期-1 与 data.sql 夹具是同一实体（夹具 id 1~4/1~9/1），
+ *       夹具行已存在则跳过；教师/学生/目录课/班次/选课均为生成器专属 id 段，不会与夹具冲突；</li>
  *   <li>TSV 编码 UTF-8、首行表头、\t 分隔（生成器保证字段内无制表符）；列按表头名映射，按表批量插入；</li>
  *   <li>t_user 学生账号（2000 个）由本类创建：username=学号、密码统一 BCrypt(hercules.testdata.student-password)，
  *       强度 10 并行计算（一次性约 30~60 秒），幂等按 username 查重——BCrypt 无法在标准库 Python 生成，
@@ -131,7 +133,7 @@ public class TestDataSeeder implements ApplicationRunner {
     }
 
     private void insertDepartments(List<Map<String, String>> rows) {
-        String sql = "INSERT INTO t_department (id, dept_code, dept_name) VALUES (?, ?, ?)";
+        String sql = "INSERT IGNORE INTO t_department (id, dept_code, dept_name) VALUES (?, ?, ?)";
         batch(sql, rows, (r, ps) -> {
             ps.setLong(1, id(r));
             ps.setString(2, r.get("dept_code"));
@@ -140,7 +142,7 @@ public class TestDataSeeder implements ApplicationRunner {
     }
 
     private void insertMajors(List<Map<String, String>> rows) {
-        String sql = "INSERT INTO t_major (id, major_code, major_name, department_id, credit_requirement) "
+        String sql = "INSERT IGNORE INTO t_major (id, major_code, major_name, department_id, credit_requirement) "
                 + "VALUES (?, ?, ?, ?, ?)";
         batch(sql, rows, (r, ps) -> {
             ps.setLong(1, id(r));
@@ -152,7 +154,7 @@ public class TestDataSeeder implements ApplicationRunner {
     }
 
     private void insertSemesters(List<Map<String, String>> rows) {
-        String sql = "INSERT INTO t_semester (id, semester_code, semester_name, year_label, term_no, "
+        String sql = "INSERT IGNORE INTO t_semester (id, semester_code, semester_name, year_label, term_no, "
                 + "start_date, end_date, enroll_start, enroll_end) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
         batch(sql, rows, (r, ps) -> {
             ps.setLong(1, id(r));
@@ -168,7 +170,7 @@ public class TestDataSeeder implements ApplicationRunner {
     }
 
     private void insertTeachers(List<Map<String, String>> rows) {
-        String sql = "INSERT INTO t_teacher (id, teacher_no, name, gender, title, department_id, phone, email) "
+        String sql = "INSERT IGNORE INTO t_teacher (id, teacher_no, name, gender, title, department_id, phone, email) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
         batch(sql, rows, (r, ps) -> {
             ps.setLong(1, id(r));
@@ -183,7 +185,7 @@ public class TestDataSeeder implements ApplicationRunner {
     }
 
     private void insertStudents(List<Map<String, String>> rows) {
-        String sql = "INSERT INTO t_student (id, student_no, name, gender, major_id, grade, class_name, "
+        String sql = "INSERT IGNORE INTO t_student (id, student_no, name, gender, major_id, grade, class_name, "
                 + "enroll_year, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)";
         batch(sql, rows, (r, ps) -> {
             ps.setLong(1, id(r));
@@ -198,7 +200,7 @@ public class TestDataSeeder implements ApplicationRunner {
     }
 
     private void insertCourses(List<Map<String, String>> rows) {
-        String sql = "INSERT INTO t_course (id, course_code, course_name, credit, category, department_id, "
+        String sql = "INSERT IGNORE INTO t_course (id, course_code, course_name, credit, category, department_id, "
                 + "prerequisites_json, syllabus_url, syllabus_text, status, update_time) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)";
         batch(sql, rows, (r, ps) -> {
@@ -216,7 +218,7 @@ public class TestDataSeeder implements ApplicationRunner {
     }
 
     private void insertOfferings(List<Map<String, String>> rows) {
-        String sql = "INSERT INTO t_course_offering (id, course_id, semester_id, teacher_id, section_no, "
+        String sql = "INSERT IGNORE INTO t_course_offering (id, course_id, semester_id, teacher_id, section_no, "
                 + "capacity, enrolled, schedule_json, location, status, update_time) "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)";
         batch(sql, rows, (r, ps) -> {
@@ -234,7 +236,7 @@ public class TestDataSeeder implements ApplicationRunner {
     }
 
     private void insertEnrollments(List<Map<String, String>> rows) {
-        String sql = "INSERT INTO t_enrollment (id, student_id, offering_id, status, create_time, update_time) "
+        String sql = "INSERT IGNORE INTO t_enrollment (id, student_id, offering_id, status, create_time, update_time) "
                 + "VALUES (?, ?, ?, ?, ?, ?)";
         batch(sql, rows, (r, ps) -> {
             ps.setLong(1, id(r));
@@ -362,3 +364,4 @@ public class TestDataSeeder implements ApplicationRunner {
         void bind(Map<String, String> row, java.sql.PreparedStatement ps) throws java.sql.SQLException;
     }
 }
+

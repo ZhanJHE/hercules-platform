@@ -27,6 +27,9 @@ Hercules 测试数据库生成器（学期模型版，2026-09 重构）。
 5. 先修自洽：先修目录 id 必在学生「更早学期」已修集合中
 6. 教师不超排：同一学期同一教师至多一个班次占同一 day+block 槽位
 7. 学号不占用保留号 20240001~20240004
+8. 与 data.sql 夹具零冲突：院系/专业/学期-1 与夹具同实体（INSERT IGNORE 夹具行优先），
+   教师/学生/课程/班次从偏移段起步，主键与唯一键（含 uk_sem_course_section、uk_teacher_no）不撞夹具
+9. 引用完整性：班次→课程/学期/教师、选课→班次/学号 全部命中（无悬空引用）
 
 依赖：仅 Python 标准库（random/csv 手写 TSV 写出），固定种子 42，可复现。
 """
@@ -52,6 +55,20 @@ COURSES_PER_STUDENT = (7, 9)                     # 每学期目标选课数区�
 SECOND_SECTION_COUNT = 20                        # 每学期开第 2 班次的热门课数量
 CAPACITY_MIN, CAPACITY_MAX = 60, 200             # 班次容量区间（每学期均值 120）
 RESERVED_STUDENT_NOS = {20240001, 20240002, 20240003, 20240004}  # 演示夹具占用学号
+
+# ===== 与 data.sql 演示夹具的 id/编码 共存规则 =====
+# 夹具已占用：院系 id 1~4（编码 CS/MA/PE/HS）、专业 id 1~9（编码 CS01..SO01）、
+# 学期 id 1（编码 2025-2026-1）、教师 id 1~20（教师号 T001~T020）、学生 id 1~4、目录课 id 1~50、班次 id 1~50。
+# 生成器约定（见《测试数据生成.md》§八）：
+#   · 院系/专业/学期-1 与夹具是同一实体，引用夹具 id（TestDataSeeder 用 INSERT IGNORE，夹具行优先，不会重复插入）；
+#   · 教师 id 101~200、教师号 T101~T200；学生 id 101~2100（学号再跳过保留号）；
+#   · 目录课 id 1001~1150；班次 id 10001~11360；学期 2~8 id 102~108。
+ID_BASE_TEACHER = 100        # 101..200
+ID_BASE_STUDENT = 100        # 101..2100
+ID_BASE_COURSE = 1000        # 1001..1150
+ID_BASE_OFFERING = 10000     # 10000..11359
+# 学期 id：第 1 学期复用夹具 id 1（同实体），第 2~8 学期 102..108
+SEM_ID = {1: 1} | {i: 100 + i for i in range(2, SEMESTER_COUNT + 1)}
 
 # 输出目录：脚本同目录下的 output/（与脚本位置解耦，可在任意 cwd 运行）
 OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output")
@@ -123,21 +140,22 @@ def main():
     rng = random.Random(SEED)
     rows = {}
 
-    # ===== 1. 院系 / 专业 =====
-    rows["department"] = [(d[0], d[1], d[2]) for d in DEPARTMENTS]
+    # ===== 1. 院系 / 专业（与夹具同实体：id 1~4 / 1~9，INSERT IGNORE 下夹具行优先）=====
+    rows["department"] = [list(d) for d in DEPARTMENTS]
     rows["major"] = [list(m) for m in MAJORS]
 
-    # ===== 2. 学期 =====
-    rows["semester"] = [list(s) for s in SEMESTERS]
+    # ===== 2. 学期（第 1 学期复用夹具 id 1，第 2~8 学期 102..108）=====
+    rows["semester"] = [[SEM_ID[i]] + list(s) for i, s in enumerate(SEMESTERS, start=1)]
 
-    # ===== 3. 教师（100）=====
+    # ===== 3. 教师（100，id 101~200、教师号 T101~T200，避开夹具 T001~T020）=====
     teachers = []
     for i in range(1, TEACHER_COUNT + 1):
         name = rng.choice(SURNAMES) + rng.choice(GIVEN_NAMES)
         gender = 1 if rng.random() < 0.6 else 2
         title = rng.choices(["教授", "副教授", "讲师", "助教"], weights=[15, 30, 40, 15])[0]
         dept = i % 4 + 1
-        teachers.append((i, f"T{i:03d}", name, gender, title, dept, f"138{rng.randint(10000000, 99999999)}",
+        teachers.append((ID_BASE_TEACHER + i, f"T{ID_BASE_TEACHER + i:03d}", name, gender, title, dept,
+                         f"138{rng.randint(10000000, 99999999)}",
                          f"t{i:03d}@hercules.edu.cn"))
     rows["teacher"] = teachers
 
@@ -161,9 +179,10 @@ def main():
 
     courses = []
     for i in range(1, COURSE_COUNT + 1):
+        cid = ID_BASE_COURSE + i                 # 目录 id 自 1001 起，避开夹具 1~50
         prefix = PREFIX_CYCLE[(i - 1) % len(PREFIX_CYCLE)]
         dept, category = COURSE_PREFIX_DEPT[prefix]
-        code = f"{prefix}{1000 + i}"           # 4 位编码，避开演示夹具的 101~405
+        code = f"{prefix}{1000 + i}"             # 编码与 id 同段，便于辨认
         name = topics[i - 1]
         # 先修 DAG：前 105 门无先修（基础课池足够大，保证大一可选池 ≈ 105×容量 ≥ 多数学生选课需求），
         # 106~135 门需 1 门基础先修，136~150 门需 1~2 门基础/进阶先修
@@ -180,9 +199,9 @@ def main():
                     f"通过本课程学习，学生能够掌握{name}的基本原理与常用工具，"
                     f"具备运用所学知识分析和解决实际问题的初步能力，并为进一步学习后续专业课程奠定基础。"
                     f"考核方式为平时作业、课堂参与与期末考核相结合。")
-        courses.append((i, code, name, credits[i - 1], category, dept,
-                        "[" + ",".join(str(p) for p in prereqs) + "]",
-                        f"/syllabus/{code}.pdf", syllabus, 1, "2026-09-01 09:00:00.000"))
+        courses.append((cid, code, name, credits[i - 1], category, dept,
+                        "[" + ",".join(str(ID_BASE_COURSE + p) for p in prereqs) + "]",
+                        f"/syllabus/{code}.pdf", syllabus, 1, "2026-09-01 09:00:00"))
     rows["course"] = courses
     print(f"[stats] 课程学分合计={sum(credits)} 均值={sum(credits) / COURSE_COUNT:.2f}")
 
@@ -201,16 +220,17 @@ def main():
             gender = 1 if rng.random() < 0.55 else 2
             major = rng.randint(1, 9)
             cls = f"班{str(grade)[2:]}{major:02d}"
-            students.append((sid, sno, name, gender, major, str(grade), cls, str(grade), 1))
+            students.append((ID_BASE_STUDENT + sid, sno, name, gender, major,
+                             str(grade), cls, str(grade), 1))
             sid += 1
     rows["student"] = students
     student_nos = [s[1] for s in students]
     assert len(set(student_nos)) == STUDENT_COUNT
 
-    # ===== 6. 开课班次（每学期 170：150 门第 1 班次 + 20 门热门课第 2 班次）=====
+    # ===== 6. 开课班次（每学期 170：150 门第 1 班次 + 20 门热门课第 2 班次；id 自 10000 起，避开夹具 1~50）=====
     offerings = []
     offering_map = {}   # (semester_id, course_id, section_no) -> offering_id
-    oid = 1
+    oid = ID_BASE_OFFERING
     # 热门课：确定性挑 20 门（id 较大者，模拟「高年级/高需求」）
     hot_courses = list(range(COURSE_COUNT - SECOND_SECTION_COUNT + 1, COURSE_COUNT + 1))
     for s in range(1, SEMESTER_COUNT + 1):
@@ -232,18 +252,19 @@ def main():
             if c in hot_courses:
                 sections_this_semester.append((c, 2))
         assert len(sections_this_semester) == 170
-        for (course_id, section_no) in sections_this_semester:
+        for (course_idx, section_no) in sections_this_semester:
             slot_idx = slots[used]          # 0..2499：day = idx//5+1, block = idx%5, teacher = idx//25+1
             used += 1
             day = slot_idx // 5 % 5 + 1
             block = slot_idx % 5
-            teacher_id = slot_idx // 25 + 1
+            teacher_id = ID_BASE_TEACHER + slot_idx // 25 + 1   # 101..200，与 t_teacher 行一一对应
             sec = SECTION_BLOCKS[block]
-            offerings.append((oid, course_id, s, teacher_id, section_no, caps[used - 1], 0,
+            offerings.append((oid, ID_BASE_COURSE + course_idx, SEM_ID[s], teacher_id,
+                              section_no, caps[used - 1], 0,
                               '{"day":%d,"sections":[%d,%d]}' % (day, sec[0], sec[1]),
                               f"教学楼{chr(65 + (oid - 1) % 26)}{(oid - 1) % 100 + 1:02d}室", 1,
-                              "2026-09-01 09:00:00.000"))
-            offering_map[(s, course_id, section_no)] = oid
+                              "2026-09-01 09:00:00"))
+            offering_map[(SEM_ID[s], ID_BASE_COURSE + course_idx, section_no)] = oid
             oid += 1
 
     # ===== 7. 选课记录（先修自洽 + 25 学分上限 + 无时间冲突 + 容量感知）=====
@@ -264,7 +285,7 @@ def main():
             candidates = [c for c in courses
                           if c[0] not in taken
                           and all(p in taken for p in _parse_ids(c[6]))
-                          and offering_remaining[offering_map[(s, c[0], 1)]] > 0]
+                          and offering_remaining[offering_map[(SEM_ID[s], c[0], 1)]] > 0]
             rng.shuffle(candidates)
             picked = []                 # (course_id, credit, day, block)
             occupied = set()            # day*10+block
@@ -273,7 +294,7 @@ def main():
             for c in candidates:
                 if len(picked) >= target_count or credits_sum >= CREDIT_CAP - 0.99:
                     break
-                offering_id = offering_map[(s, c[0], 1)]
+                offering_id = offering_map[(SEM_ID[s], c[0], 1)]
                 day_block = _offering_day_block(offerings, offering_id)
                 if day_block in occupied:
                     stats_conflicts += 1
@@ -287,7 +308,7 @@ def main():
             for c in picked:
                 assert all(p in taken for p in _parse_ids(c[6])), "先修不满足"
             for c in picked:
-                offering_id = offering_map[(s, c[0], 1)]
+                offering_id = offering_map[(SEM_ID[s], c[0], 1)]
                 enrollments.append((eid, sno, offering_id, 1, _ts(s, rng), _ts(s, rng)))
                 eid += 1
                 enrolled_by_offering[offering_id] += 1
@@ -340,7 +361,7 @@ def main():
         assert len(os_) == 170 and cap_sum == 170 * 120, f"学期{s} 班次/容量异常"
         if min_supply is None or supply < min_supply:
             min_supply = supply
-        print(f"学期{s}: 班次 {len(os_)}，容量合计 {cap_sum}，供给(容量×学分) {supply:.0f}")
+        print(f"学期{s if s <= 100 else s - 100}: 班次 {len(os_)}，容量合计 {cap_sum}，供给(容量×学分) {supply:.0f}")
     assert min_supply is not None and min_supply >= 50000, f"供给不足: {min_supply}"
     over = sum(1 for o in rows["course_offering"] if o[6] > o[5])
     print(f"enrolled>capacity 的班次数: {over}（应为 0）")
@@ -348,7 +369,18 @@ def main():
     print(f"每生每学期平均选课 {stats_courses / (STUDENT_COUNT * SEMESTER_COUNT):.2f} 门，"
           f"平均学分 {stats_credits / (STUDENT_COUNT * SEMESTER_COUNT):.2f}（≤25）")
     print(f"时间冲突换课次数（生成期规避）: {stats_conflicts}")
-    print("校验通过：学分均值 2.5、每学期容量均值 120、供给≥50000、enrolled≤容量、先修自洽、25 学分上限")
+    # 引用完整性：班次→课程/学期/教师、选课→班次/学号 必须全部命中（无悬空引用）
+    course_ids = {c[0] for c in rows["course"]}
+    teacher_ids = {t[0] for t in rows["teacher"]}
+    sem_ids = {r[0] for r in rows["semester"]}
+    offering_ids = {o[0] for o in rows["course_offering"]}
+    student_nos = {s[1] for s in rows["student"]}
+    dangling_off = [o[0] for o in rows["course_offering"]
+                    if o[1] not in course_ids or o[2] not in sem_ids or o[3] not in teacher_ids]
+    dangling_enr = [e[0] for e in rows["enrollment"] if e[2] not in offering_ids or e[1] not in student_nos]
+    print(f"悬空引用（班次→课程/学期/教师、选课→班次/学号）: {len(dangling_off) + len(dangling_enr)}（应为 0）")
+    assert not dangling_off and not dangling_enr
+    print("校验通过：学分均值 2.5、每学期容量均值 120、供给≥50000、enrolled≤容量、先修自洽、25 学分上限、无悬空引用")
 
 
 # ===== 辅助函数 =====
@@ -388,3 +420,4 @@ def _ts(semester_id, rng):
 
 if __name__ == "__main__":
     main()
+
