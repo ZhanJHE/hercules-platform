@@ -4,7 +4,7 @@
 
 它不是规范。规范是根目录的 [Agent.md](../Agent.md)，这里只记"怎么少犯错"。每条经验都来自实际发生过的案例，出处见 [工作日志.md](工作日志.md) 和对应文档。
 
-最后更新：2026-09-11
+最后更新：2026-09-13
 
 ---
 
@@ -64,7 +64,7 @@
 
 ## 七、智能体与对话
 
-30. **GLM 是思考型模型，token 预算与超时要留足**：thinking 吃满 max_tokens 会正文为空（1024→4096）；首包 18~32 秒，超时 30 秒会误杀正常生成（放宽到 90 秒）。编排器要能处理空响应（自动补发结构化候选列表）。
+30. **LLM 是思考型模型（现用方舟 doubao-seed-2.0-lite，与早期 GLM 同特性），token 预算与超时要留足**：thinking 吃满 max_tokens 会正文为空（早期 GLM 1024→4096 实测，现 doubao 正文与推理预算分离可回到 1024）；首包 18~32 秒，超时 30 秒会误杀正常生成（放宽到 90 秒）。编排器要能处理空响应（自动补发结构化候选列表）。
 31. **先修课比对口径**：`prerequisites_json` 存的是课程主键 ID 列表，不是课程编码。按编码比对永远不满足，要按 ID 比对（单测同步修正）。
 32. **会话必须绑定用户**：会话号首次使用时和当前用户绑定，否则他人猜到会话号可越权读历史、替人确认选课（返回 403）。改动涉及会话的接口都要做归属校验。
 33. **大模型不可用时不能断链**：路由/推荐降级为纯规则 + 结构化候选列表，实测 1 秒内返回降级结果。
@@ -74,3 +74,14 @@
 34. **文档与代码不一致比没有文档更糟**：改功能必须在同一个提交里更新《路线图》；发现不一致直接指出，以代码为准。
 35. **带日期的文档**（如测试报告）：文件名里的日期是最后更新日期，改了内容要同步改名，并同步所有指向它的链接。
 36. **新增文档要进索引**：README 的文档索引表、《项目讲解.html》左侧页栏、路线图的"相关文件"表要同步，否则别人找不到。
+
+## 九、模型下载与外部平台（2026-09-13 新增）
+
+37. **Docker 镜像源多备几个**：默认 `docker.m.daocloud.io` 与 registry-1.docker.io 拉取都 EOF 时，`docker.1ms.run` 可用。做法：从可用源 pull 后 `docker tag` 成 `${DOCKER_MIRROR}` 默认名（compose 按名解析），换源对 compose 透明。
+38. **HuggingFace 直连 TLS 被阻断，hf-mirror 可 curl 直连**：pwsh 的 `Invoke-WebRequest` 报 SSL 失败只是本地 .NET 栈问题，**用 `curl.exe` 下载**（大文件模型走 curl）。模型文件下载后核对字节数。
+39. **Spring AI transformers → DJL PyTorch 引擎首次加载要从 `publish.djl.ai` 下载 libtorch（约 200MB），该站 TLS 时通时断**：失败表现为 `Failed to save pytorch index file`（根因 `SSLHandshakeException`），RAG 降级 UNAVAILABLE——**不是代码问题，重试即可**（`GET /api/v1/debug/rag-status` 触发重试）；配 `DJL_CACHE_DIR` 持久卷避免重建容器重下。
+40. **火山方舟 API 三个错误码要区分**：`ModelNotOpen`=模型没在控制台开通；`InvalidEndpointOrModel.NotFound`=开通条目与实际可调 ID 未对齐（实测 glm-4.5-air 开通了但调用一直 404）；`UnsupportedModel`=模型不支持该网关。编程模型走**编程网关 `/api/coding/v3`**（如 doubao-seed-2.0-lite）。探测是否可用：POST chat/completions，返回 `choices` 即通。方舟 models 列表含 Shutdown/Retiring 下线模型，别只看列表。
+41. **YAML 键值末尾冒号被 SnakeYAML 当映射分隔**：`prefix: rag:course:` 会解析错乱 → 值加引号 `"rag:course:"`。
+42. **`@ConditionalOnMissingBean` 放在 `@Component` 类上不生效**（组件扫描已先注册）：做法：放 `@Bean` 方法里注册，测试用 Mockito mock 提供器。
+43. **智能体候选生成的兜底不能取「id 最小 N 条」**：关键词整串 `LIKE` 匹配失败后的全量兜底会返回与主题无关的课程（实测问「数据库」推荐出「材料科学前沿」）。相关性兜底三选一：RAG 语义命中扩候选 / 关键词切词 OR 匹配 / 学科→课程池映射。已列入路线图待办。
+44. **LLM 计费闸门两层都要有**（测试环境防失控）：单次 `max-tokens` 上限 + 进程内**累计输出额度**（字符 ≈ token 的下界估计，超限降级不再调 API）。Key 走忽略文件（`deploy/.env` / `application-local.yml`），变量名与实际平台对齐（`ARK_API_KEY` 而非 GLM_API_KEY）。

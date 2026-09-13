@@ -771,7 +771,7 @@
   <h3>故障演练</h3>
   <ul>
     <li>Redis 挂掉：读路径首请求 3.4s 代价 → 熔断 OPEN 后 7-8ms 直接查库；恢复后半开探测成功转 CLOSED。</li>
-    <li>GLM 无效 Key：1s 降级为结构化候选列表，对话不断链。</li>
+    <li>LLM 无效 Key：1s 降级为结构化候选列表，对话不断链。</li>
   </ul>
 
   <p class="doclink">完整内容：<a href="测试报告-2026-09-13.md">测试报告-2026-09-13.md</a></p>
@@ -999,7 +999,7 @@
     <li><b>敏感信息</b>：一旦进公开仓库历史必须重写历史清除（filter-repo 会移除 origin，重写后重加并强推）；最好源头避免，密钥走忽略文件。</li>
     <li><b>构建测试</b>：MyBatis-Plus 分页插件拆分需补依赖；SSE × Security 限定 <code>dispatcher-types</code>；Hikari 池大小要压测验证；压测数据要有门禁。</li>
     <li><b>部署</b>：Docker Hub 阻断换镜像源；容器内 <code>npm ci</code> 超时改宿主预构建；canal <code>partitionsNum</code> 显式配置；JVM 显式调优；打包前结束残留 java 进程。</li>
-    <li><b>智能体</b>：GLM token 预算与超时留足（4096 / 90s）；先修课按 ID 比对；会话绑定用户防越权；LLM 故障 1s 降级。</li>
+    <li><b>智能体</b>：LLM token 预算与超时留足（单次 max-tokens 1024、累计输出额度 200 万字符、超时 90s）；先修课按 ID 比对；会话绑定用户防越权；LLM 故障 1s 降级。</li>
   </ul>
 
   <p class="doclink">完整内容：<a href="Agent经验.md">Agent经验.md</a></p>
