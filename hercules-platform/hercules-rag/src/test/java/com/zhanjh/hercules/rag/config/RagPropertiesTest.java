@@ -21,7 +21,7 @@ class RagPropertiesTest {
         assertFalse(props.isEnabled(), "RAG 默认关闭（本机普通 Redis 无 RediSearch）");
         assertTrue(props.isIndexOnStartup());
         assertEquals(5, props.getTopK());
-        assertEquals(0.6, props.getMinScore());
+        assertEquals(0.4, props.getMinScore());
         assertEquals(256, props.getChunkSize());
         assertEquals(32, props.getChunkOverlap());
         assertEquals("hercules-course-syllabus", props.getIndexName());

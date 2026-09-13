@@ -63,6 +63,8 @@ services:
       HERCULES_RAG_ENABLED: "true"
       HERCULES_RAG_INDEX_ON_STARTUP: "true"
       HERCULES_RAG_EMBEDDING_ONNX_MODEL_DIR: /app/models
+      # DJL 原生运行时缓存（libtorch ~200MB，首次加载从 publish.djl.ai 下载；挂卷避免每次重建容器重下）
+      DJL_CACHE_DIR: /app/djl-cache
       # JVM 显式调优（阶段H-4调研）：默认自适应为 Xms250M/Xmx4G——起步过小、上限过大；G1 保留+暂停目标；GC 日志供论文取证
       # preferIPv4Stack：容器内 JVM 对 GLM 端点的连接路径固定走 IPv4（阶段D排障）
       JAVA_TOOL_OPTIONS: "-Xms1g -Xmx2g -XX:+AlwaysPreTouch -XX:MaxGCPauseMillis=50 -Djava.net.preferIPv4Stack=true -Xlog:gc*:file=/app/logs/gc.log:time,uptime:filecount=5,filesize=20m"
@@ -78,6 +80,7 @@ services:
     mem_limit: 3g                    # JVM(2g堆)+元空间+堆外+线程栈的预算上限，隔离与 gateway/MySQL 的邻居效应
     volumes:
       - hercules-app-logs:/app/logs  # 日志落盘（logback 滚动文件 + 认证审计）
+      - hercules-djl-cache:/app/djl-cache  # DJL 原生库缓存（libtorch，避免容器重建后重下 200MB）
       - ../../tools/data-gen/output:/app/data:ro  # 测试库数据（TestDataSeeder 读取；生成器产物，gitignore）
     healthcheck:
       test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8080'"]
@@ -216,3 +219,4 @@ volumes:
   mysql-data:
   hercules-app-logs:
   hercules-gateway-logs:
+  hercules-djl-cache:

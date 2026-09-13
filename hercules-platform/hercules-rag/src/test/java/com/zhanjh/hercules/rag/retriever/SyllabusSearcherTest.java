@@ -44,7 +44,7 @@ class SyllabusSearcherTest {
         org.junit.jupiter.api.Assertions.assertTrue(
                 store.lastRequest.getQuery().startsWith(props.getEmbedding().getQueryInstruction()));
         org.junit.jupiter.api.Assertions.assertEquals(5, store.lastRequest.getTopK());
-        org.junit.jupiter.api.Assertions.assertEquals(0.6, store.lastRequest.getSimilarityThreshold());
+        org.junit.jupiter.api.Assertions.assertEquals(0.4, store.lastRequest.getSimilarityThreshold());
     }
 
     @org.junit.jupiter.api.Test

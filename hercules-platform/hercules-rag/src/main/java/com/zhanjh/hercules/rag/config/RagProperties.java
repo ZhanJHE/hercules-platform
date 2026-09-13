@@ -27,7 +27,7 @@ public class RagProperties {
     private int topK = 5;
 
     /** 相似度阈值 [0,1]，低于阈值的片段不返回。 */
-    private double minScore = 0.6;
+    private double minScore = 0.4;
 
     /** 切块大小（字符数）：大纲 ≤ 块长时整体一块。 */
     private int chunkSize = 256;

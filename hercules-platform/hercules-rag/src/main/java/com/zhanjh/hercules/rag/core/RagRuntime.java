@@ -132,7 +132,7 @@ public class RagRuntime {
             log.info("[hercules-rag] 就绪：index={} prefix={} dims={}",
                     props.getIndexName(), props.getPrefix(), model.dimensions());
         } catch (Exception e) {
-            log.warn("[hercules-rag] 初始化失败，RAG 降级为不可用（检索返回空，对话不受影响）: {}", e.toString());
+            log.warn("[hercules-rag] 初始化失败，RAG 降级为不可用（检索返回空，对话不受影响）", e);
             this.embeddingModel = null;
             this.vectorStore = null;
             status = Status.UNAVAILABLE;
