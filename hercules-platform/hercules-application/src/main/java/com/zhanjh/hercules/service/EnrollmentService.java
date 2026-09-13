@@ -7,6 +7,7 @@ import com.zhanjh.hercules.common.CacheKeys;
 import com.zhanjh.hercules.common.JsonUtil;
 import com.zhanjh.hercules.mapper.CourseOfferingMapper;
 import com.zhanjh.hercules.mapper.EnrollmentMapper;
+import com.zhanjh.hercules.mapper.StudentMapper;
 import com.zhanjh.hercules.model.Course;
 import com.zhanjh.hercules.model.CourseOffering;
 import com.zhanjh.hercules.model.Enrollment;
@@ -38,6 +39,9 @@ import java.util.List;
  *
  * <p>核心机制——「先提交、后同步」：
  * <ol>
+ *   <li>事务首行对 t_student 行加 FOR UPDATE 锁（{@link StudentMapper#lockByStudentNo}），
+ *       同一学生的选/退课被行锁串行化：25 学分上限的「SUM 已选学分 + 候选学分」判定
+ *       读取的是串行化后的最新已提交状态，并发穿透窗口被关闭（TOCTOU 修复）；</li>
  *   <li>人数增减与选课记录状态流转在数据库事务内完成；容量约束不依赖「先查后写」，
  *       而由带 WHERE 条件的原子 UPDATE 兜底（CourseOfferingMapper.increase/decreaseEnrolled），
  *       并发下不会超选、也不会减为负数；</li>
@@ -49,7 +53,9 @@ import java.util.List;
  * <p>水平越权收敛（阶段 A+ 认证）：studentId 一律取自 JWT 认证主体（requireStudentId），
  * 学生无法操作他人数据；非 STUDENT 角色调用 → 403。
  *
- * <p>线程安全性：无实例状态；并发防超选依赖数据库行级锁下的条件更新，天然安全。
+ * <p>线程安全性：无实例状态；并发安全依赖两级数据库行锁——学生行（FOR UPDATE，串行化
+ * 同一学生的学分判定）与班次行（条件 UPDATE，防超选/防扣负），加锁顺序恒为
+ * 「学生行 → 班次行」，无死锁路径。
  *
  * @author zhanjh
  * @since 0.1.0
@@ -65,6 +71,9 @@ public class EnrollmentService {
 
     /** 选课记录表访问接口（t_enrollment）。 */
     private final EnrollmentMapper enrollmentMapper;
+
+    /** 学生表访问接口（t_student）：写路径事务首行按学号取行锁，串行化同一学生的选/退课。 */
+    private final StudentMapper studentMapper;
 
     /** 课程读路径服务：取候选班次的目录学分（25 学分上限校验用）。 */
     private final CourseService courseService;
@@ -83,6 +92,7 @@ public class EnrollmentService {
 
     public EnrollmentService(CourseOfferingMapper offeringMapper,
                              EnrollmentMapper enrollmentMapper,
+                             StudentMapper studentMapper,
                              CourseService courseService,
                              SemesterService semesterService,
                              VersionReader versionReader,
@@ -90,6 +100,7 @@ public class EnrollmentService {
                              HerculesSyncProperties syncProps) {
         this.offeringMapper = offeringMapper;
         this.enrollmentMapper = enrollmentMapper;
+        this.studentMapper = studentMapper;
         this.courseService = courseService;
         this.semesterService = semesterService;
         this.versionReader = versionReader;
@@ -125,6 +136,9 @@ public class EnrollmentService {
     @Transactional(timeout = 5) // 高可用加固：事务超时 5s，防慢查询长期占用连接与线程
     public Enrollment enroll(JwtUtil.AuthClaims principal, Long offeringId) {
         Long studentId = requireStudentId(principal);
+        // 事务首行取学生行锁：同一学生的选/退课被行锁串行化，「25 学分上限」这类
+        // 先读 SUM 后判定的约束不再有并发穿透窗口（TOCTOU 修复）；学号不存在 → 404
+        lockStudent(studentId);
         CourseOffering offering = offeringMapper.selectById(offeringId);
         if (offering == null) {
             throw new BusinessException(404, "课程不存在: " + offeringId);
@@ -212,26 +226,28 @@ public class EnrollmentService {
     @Transactional(timeout = 5) // 高可用加固：事务超时 5s
     public Enrollment withdraw(JwtUtil.AuthClaims principal, Long offeringId) {
         Long studentId = requireStudentId(principal);
-        // 取当前有效记录：uk_student_offering 唯一键下每对学生-班次至多一行（退选为原地置 status=2）
-        Enrollment existing = enrollmentMapper.selectOne(new QueryWrapper<Enrollment>()
-                .eq("student_id", studentId)
-                .eq("offering_id", offeringId)
-                .eq("status", Enrollment.STATUS_ENROLLED)
-                .orderByDesc("id")
-                .last("LIMIT 1"));
-        if (existing == null) {
+        // 事务首行取学生行锁：与 enroll 保持一致的加锁顺序（学生行 → 班次行），
+        // 杜绝同一学生「并发选课+退课」在学分合计读上的交错，也避免锁序不一致引发死锁
+        lockStudent(studentId);
+        // 条件状态流转先行：仅当存在 status=1 有效记录才置为退选。并发双击退课时，
+        // 数据库行锁使后到者重估得到 0 行 → 404 结束事务，不会二次扣减人数
+        // （修复前「先 SELECT 再无条件 updateById」在并发下会把 enrolled 多扣一次）
+        int rows = enrollmentMapper.withdrawRow(studentId, offeringId);
+        if (rows == 0) {
             throw new BusinessException(404, "未找到有效选课记录");
         }
-        // 防御分支：存在 status=1 记录时 enrolled 正常必 > 0；0 行说明数据已被并发操作破坏
-        int rows = offeringMapper.decreaseEnrolled(offeringId);
-        if (rows == 0) {
+        // 回退已选人数（enrolled>0 条件兜底；0 行说明人数已被并发破坏 → 409 回滚状态流转）
+        int dec = offeringMapper.decreaseEnrolled(offeringId);
+        if (dec == 0) {
             throw new BusinessException(409, "已选人数为 0，无法退课");
         }
-        existing.setStatus(Enrollment.STATUS_WITHDRAWN);
-        existing.setUpdateTime(LocalDateTime.now());
-        enrollmentMapper.updateById(existing);
         publishOfferingVersion(offeringId);
-        return existing;
+        // 返回值：读回该行（status=2 退选，与控制器契约一致）
+        return enrollmentMapper.selectOne(new QueryWrapper<Enrollment>()
+                .eq("student_id", studentId)
+                .eq("offering_id", offeringId)
+                .orderByDesc("id")
+                .last("LIMIT 1"));
     }
 
     /**
@@ -246,6 +262,22 @@ public class EnrollmentService {
         return enrollmentMapper.selectList(new QueryWrapper<Enrollment>()
                 .eq("student_id", studentId)
                 .orderByDesc("id"));
+    }
+
+    /**
+     * 事务首行按业务学号锁学生行（SELECT ... FOR UPDATE，行锁持有至事务结束）。
+     *
+     * <p>作用：把同一学生的并发选课/退课串行化——25 学分上限的「SUM 已选学分 + 候选学分」
+     * 判定在锁保护下读取的是串行化的最新已提交状态，并发下不可能两个请求同时读到
+     * used=10 而各自写入后合计超限。
+     *
+     * @param studentId 学生业务号（t_enrollment.student_id）
+     * @throws BusinessException code=404（HTTP 404）学号不存在（种子/数据不一致的兜底）
+     */
+    private void lockStudent(Long studentId) {
+        if (studentMapper.lockByStudentNo(studentId) == null) {
+            throw new BusinessException(404, "学生信息不存在");
+        }
     }
 
     /**

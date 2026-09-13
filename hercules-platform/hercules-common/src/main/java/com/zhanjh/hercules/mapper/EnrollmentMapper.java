@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.zhanjh.hercules.model.Enrollment;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.math.BigDecimal;
 
@@ -39,4 +40,20 @@ public interface EnrollmentMapper extends BaseMapper<Enrollment> {
             + "WHERE e.student_id = #{studentId} AND e.status = 1 AND o.semester_id = #{semesterId}")
     BigDecimal sumCreditsInSemester(@Param("studentId") Long studentId,
                                     @Param("semesterId") Long semesterId);
+
+    /**
+     * 条件退课：仅当存在该学生-班次的 status=1 有效记录时置为退选（status=2）。
+     *
+     * <p>并发双击退课的幂等基石：两个并发请求同时执行本语句时，数据库行锁使后者
+     * 重估得到 0 行受影响 → 抛 404 结束事务，<b>不会</b>出现「两次扣减人数但只退一条记录」
+     * 的不一致（修复前 withdraw 先 SELECT 后无条件 updateById 的缺陷）。
+     *
+     * @param studentId  学生业务号，非 null
+     * @param offeringId 班次 id，非 null
+     * @return 受影响行数：1-已置为退选；0-无有效选课记录（并发落败方）
+     */
+    @Update("UPDATE t_enrollment SET status = 2, update_time = CURRENT_TIMESTAMP(3) "
+            + "WHERE student_id = #{studentId} AND offering_id = #{offeringId} AND status = 1")
+    int withdrawRow(@Param("studentId") Long studentId,
+                    @Param("offeringId") Long offeringId);
 }
