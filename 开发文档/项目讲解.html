@@ -223,6 +223,7 @@
     <a href="#" data-page="baseline">历史基线归档</a>
     <a href="#" data-page="agent">Agent 规范</a>
     <a href="#" data-page="experience">Agent 经验</a>
+    <a href="RAG讲解.html" target="_blank">RAG 讲解（独立页）</a>
   </nav>
 </aside>
 
@@ -1039,6 +1040,7 @@
 
   links.forEach(function (a) {
     a.addEventListener('click', function (e) {
+      if (!a.getAttribute('data-page')) { return; }  // 外部链接（如 RAG讲解.html）正常跳转
       e.preventDefault();
       show(a.getAttribute('data-page'), a.getAttribute('data-anchor'));
     });
