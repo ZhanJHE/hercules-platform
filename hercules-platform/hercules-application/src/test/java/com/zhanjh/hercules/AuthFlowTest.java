@@ -140,6 +140,39 @@ class AuthFlowTest {
     }
 
     /**
+     * 验证点（审查加固 FR-AUTH-01）：登出时用「他人的 refreshToken」不生效——
+     * 越权吊销尝试返回 200，但被冒用的 refreshToken 仍可正常刷新（属主校验 + 原子删除）。
+     */
+    @Test
+    void logoutWithSomeoneElsesRefreshTokenDoesNotRevokeIt() throws Exception {
+        // 受害者 st002：登录拿 access + refresh
+        MvcResult victim = mvc.perform(post("/api/v1/auth/login")
+                        .contentType("application/json")
+                        .content("{\"username\":\"st002\",\"password\":\"123456\"}"))
+                .andExpect(status().isOk()).andReturn();
+        String victimRefresh = extract(victim, "/data/refreshToken");
+
+        // 攻击者 st003：用自己的 access 提交「受害者的 refreshToken」登出（越权吊销尝试）
+        MvcResult attacker = mvc.perform(post("/api/v1/auth/login")
+                        .contentType("application/json")
+                        .content("{\"username\":\"st003\",\"password\":\"123456\"}"))
+                .andExpect(status().isOk()).andReturn();
+        String attackerAccess = extract(attacker, "/data/accessToken");
+        mvc.perform(post("/api/v1/auth/logout")
+                        .header("Authorization", "Bearer " + attackerAccess)
+                        .contentType("application/json")
+                        .content("{\"refreshToken\":\"" + victimRefresh + "\"}"))
+                .andExpect(status().isOk());
+
+        // 受害者的 refreshToken 未被吊销：仍可刷新成功
+        mvc.perform(post("/api/v1/auth/refresh")
+                        .contentType("application/json")
+                        .content("{\"refreshToken\":\"" + victimRefresh + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.accessToken").isNotEmpty());
+    }
+
+    /**
      * 登录并返回 accessToken。
      */
     private String login(String username, String password) throws Exception {

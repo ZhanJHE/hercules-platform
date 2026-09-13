@@ -62,6 +62,33 @@ public class RedisAuthStore implements AuthStorePort {
     }
 
     /**
+     * 实现：GETDEL auth:refresh:{uuid}（Spring Data Redis ValueOperations.getAndDelete，
+     * 底层为 Redis 6.2+ GETDEL，单命令原子取走并删除）。
+     */
+    @Override
+    public Long getAndDeleteRefreshUserId(String uuid) {
+        String value = redisTemplate.opsForValue().getAndDelete(REFRESH_PREFIX + uuid);
+        return value == null ? null : Long.parseLong(value);
+    }
+
+    /**
+     * 实现：Lua 原子「比对属主后删除」——GET 值等于 userId 才 DEL，返回 1；否则 0。
+     * 两步走（先 GET 后 DEL）存在 TOCTOU 窗口：并发登出与旋转刷新交错时可能误删新值，
+     * 或删除他人令牌；Lua 单脚本执行保证原子。
+     */
+    @Override
+    public boolean deleteRefreshTokenIfOwner(String uuid, long userId) {
+        String script = "local v = redis.call('GET', KEYS[1]) "
+                + "if v == ARGV[1] then redis.call('DEL', KEYS[1]) return 1 end "
+                + "return 0";
+        Long result = redisTemplate.execute(
+                new org.springframework.data.redis.core.script.DefaultRedisScript<>(script, Long.class),
+                java.util.List.of(REFRESH_PREFIX + uuid),
+                String.valueOf(userId));
+        return Long.valueOf(1L).equals(result);
+    }
+
+    /**
      * 实现：SET auth:blacklist:{jti} 1 EX 剩余有效期；Redis 故障时异常向上传播
      * （登出接口返回 500 让用户重试，不允许登出失败但 token 继续有效）。
      */

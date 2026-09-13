@@ -10,6 +10,7 @@ import com.zhanjh.hercules.cache.strategy.TTLStrategy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Objects;
 import java.util.function.Supplier;
 
 /**
@@ -83,13 +84,14 @@ public class MultiLevelCacheManager implements CacheManager {
                                   SingleFlight singleFlight,
                                   CacheLoadLock loadLock,
                                   HerculesCacheProperties props) {
-        this.local = local;
-        this.remote = remote;
-        this.ttlStrategy = ttlStrategy;
-        this.stats = stats;
-        this.singleFlight = singleFlight;
-        this.loadLock = loadLock;
-        this.props = props;
+        // A4（审查加固）：必选依赖入参防御——缺失在装配期立刻暴露，而非运行期在单飞队长线程 NPE
+        this.local = Objects.requireNonNull(local, "local");
+        this.remote = remote; // L2 允许为 null（仅 L1 模式，如单测）
+        this.ttlStrategy = Objects.requireNonNull(ttlStrategy, "ttlStrategy");
+        this.stats = Objects.requireNonNull(stats, "stats");
+        this.singleFlight = Objects.requireNonNull(singleFlight, "singleFlight");
+        this.loadLock = Objects.requireNonNull(loadLock, "loadLock");
+        this.props = Objects.requireNonNull(props, "props");
     }
 
     /**
@@ -187,8 +189,9 @@ public class MultiLevelCacheManager implements CacheManager {
             // 未抢到锁：按预算轮询 L2，等待其他实例的队长写回
             long budget = props.getLoadLockPollBudget().toMillis();
             long interval = Math.max(1L, props.getLoadLockPollInterval().toMillis());
-            long deadline = System.currentTimeMillis() + budget;
-            while (System.currentTimeMillis() < deadline) {
+            // G3（审查加固）：用单调时钟 nanoTime 计算截止——墙上时钟 currentTimeMillis 受 NTP 回拨影响
+            long deadline = System.nanoTime() + budget * 1_000_000L;
+            while (System.nanoTime() < deadline) {
                 try {
                     Thread.sleep(interval);
                 } catch (InterruptedException e) {

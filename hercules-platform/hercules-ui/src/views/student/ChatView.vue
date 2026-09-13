@@ -12,12 +12,17 @@ const input = ref('')
 const listRef = ref<HTMLElement | null>(null)
 
 onMounted(() => {
-  chat.reset()
+  // 审查加固（FR-FE-02）：挂载时恢复会话（持久化 sessionId + 回读历史），
+  // 不再无条件 reset()——刷新/重进页面保留多轮对话上下文
+  void chat.restore()
 })
 
-// 流式过程中自动滚动到底部
+// 流式过程中自动滚动到底部（只监听最后一条消息的长度，避免逐 token 全量扫描）
 watch(
-  () => chat.messages.map(m => m.content.length).join(','),
+  () => {
+    const last = chat.messages[chat.messages.length - 1]
+    return last ? last.content.length : 0
+  },
   () => {
     void nextTick(() => {
       listRef.value?.scrollTo({ top: listRef.value.scrollHeight })
@@ -49,6 +54,14 @@ function confirmPending(): void {
 <template>
   <div class="chat-page">
     <PageHeader title="对话助手" subtitle="自然语言选课：推荐 → 冲突校验 → 确认执行" />
+
+    <div class="toolbar">
+      <el-button
+        size="small"
+        :disabled="chat.sending"
+        @click="chat.newSession()"
+      >新会话</el-button>
+    </div>
 
     <div ref="listRef" class="message-list">
       <el-empty v-if="chat.messages.length === 0" description="试着问：推荐几门 3 学分的课" />
@@ -116,6 +129,11 @@ function confirmPending(): void {
   display: flex;
   flex-direction: column;
   height: calc(100vh - 140px);
+}
+.toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
 }
 .message-list {
   flex: 1;

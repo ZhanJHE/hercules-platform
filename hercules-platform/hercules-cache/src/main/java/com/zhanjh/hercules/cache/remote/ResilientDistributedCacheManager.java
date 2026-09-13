@@ -44,6 +44,10 @@ import java.util.function.Supplier;
  */
 public class ResilientDistributedCacheManager implements DistributedCacheManager {
 
+    /** SLF4J 日志：delete 首败重试等降级路径留痕（G7）。 */
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(ResilientDistributedCacheManager.class);
+
     /** 被装饰的真实 L2 实现（如 RedisDistributedCacheManager）。 */
     private final DistributedCacheManager delegate;
 
@@ -139,6 +143,7 @@ public class ResilientDistributedCacheManager implements DistributedCacheManager
      * 实现：删除失败立即重试 1 次（失效操作对一致性影响最大，值得多试一次），
      * 仍失败则降级跳过 —— 残留旧值的存活上界为剩余 TTL（见类注释「降级语义」）。
      * 重试同样计入熔断窗口（连续失败会加速熔断，属预期行为）。
+     * 首次失败即记 warn（G7 审查加固：重试成功时故障也要可观测，不留静默窗口）。
      */
     @Override
     public void delete(String key) {
@@ -150,6 +155,8 @@ public class ResilientDistributedCacheManager implements DistributedCacheManager
             return;
         } catch (Exception firstAttempt) {
             // 第一次失败：立即重试一次（失效失败可能残留旧值，比对 put 更值得重试）
+            log.warn("[hercules-cache] Redis DEL failed on first attempt, retrying (key={}): {}",
+                    key, firstAttempt.getMessage());
             try {
                 circuitBreaker.executeSupplier(() -> {
                     delegate.delete(key);
@@ -158,6 +165,8 @@ public class ResilientDistributedCacheManager implements DistributedCacheManager
                 return;
             } catch (Exception secondAttempt) {
                 stats.redisDegraded();
+                log.warn("[hercules-cache] Redis DEL failed after retry, stale value may survive until TTL (key={}): {}",
+                        key, secondAttempt.getMessage());
             }
         }
     }

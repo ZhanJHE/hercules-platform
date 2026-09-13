@@ -52,6 +52,10 @@ public interface CourseOfferingMapper extends BaseMapper<CourseOffering> {
     /**
      * 课程视图分页（列表读路径）：按当前学期过滤 + 关键词模糊匹配（课程名/编码/教师名）+ 固定 id 升序。
      *
+     * <p>关键词大小写无关：UPPER 双向归一（审查修复 FR-CACHE-01 配套——H2 的 LIKE 区分
+     * 大小写而 MySQL ci 排序规则不区分，UPPER 后两库语义一致；缓存键已在 CacheKeys 小写化，
+     * 归一方向统一为小写）。前导通配 LIKE 本就不能走 B 树索引，UPPER 不引入额外回退。
+     *
      * <p>由 MybatisPlusInterceptor 的 PaginationInnerInterceptor 生成 COUNT + LIMIT；
      * 结果映射为 {@link CourseView}（无 @TableName 的只读 VO，仅作映射目标）。
      *
@@ -67,12 +71,12 @@ public interface CourseOfferingMapper extends BaseMapper<CourseOffering> {
                    o.schedule_json, c.prerequisites_json, c.syllabus_url
             FROM t_course_offering o
             JOIN t_course c ON c.id = o.course_id
-            JOIN t_teacher t ON t.id = o.teacher_id
+            LEFT JOIN t_teacher t ON t.id = o.teacher_id
             WHERE o.semester_id = #{semesterId} AND o.status = 1
             <if test="keyword != null and keyword != ''">
-              AND (c.course_name LIKE CONCAT('%', #{keyword}, '%')
-                   OR c.course_code LIKE CONCAT('%', #{keyword}, '%')
-                   OR t.name LIKE CONCAT('%', #{keyword}, '%'))
+              AND (UPPER(c.course_name) LIKE CONCAT('%', UPPER(#{keyword}), '%')
+                   OR UPPER(c.course_code) LIKE CONCAT('%', UPPER(#{keyword}), '%')
+                   OR UPPER(t.name) LIKE CONCAT('%', UPPER(#{keyword}), '%'))
             </if>
             ORDER BY o.id
             </script>
@@ -94,7 +98,7 @@ public interface CourseOfferingMapper extends BaseMapper<CourseOffering> {
                    o.schedule_json, c.prerequisites_json, c.syllabus_url
             FROM t_course_offering o
             JOIN t_course c ON c.id = o.course_id
-            JOIN t_teacher t ON t.id = o.teacher_id
+            LEFT JOIN t_teacher t ON t.id = o.teacher_id
             WHERE o.id IN
             <foreach collection="offeringIds" item="oid" open="(" separator="," close=")">#{oid}</foreach>
             </script>

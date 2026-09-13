@@ -30,11 +30,11 @@ public class RoutingAgent {
             "你是选课平台的意图分类器。只输出一个 JSON 对象，格式：{\"intent\":\"RECOMMEND|ENROLL|CONFIRM|UNKNOWN\"}。"
                     + "RECOMMEND=查询/推荐课程；ENROLL=请求选某门课；CONFIRM=对上一步的确认回复；UNKNOWN=闲聊或无关。不要输出任何其他文字。";
 
-    /** 确认词（优先级最高，出现即 CONFIRM）。 */
+    /** 确认词（仅当整句只由确认词构成时才判为 CONFIRM——见 {@link #classify}）。 */
     private static final String[] CONFIRM_WORDS = {"确认", "确定", "是的", "好的", "没问题", "就选这个", "执行"};
 
-    /** 选课动作词（出现即 ENROLL）。 */
-    private static final String[] ENROLL_WORDS = {"帮我选", "我要选", "给我选", "我想选", "选一下", "帮我报", "选课"};
+    /** 选课动作词（出现即 ENROLL；不含裸「选课」，避免查询性话语误入选课链）。 */
+    private static final String[] ENROLL_WORDS = {"帮我选", "我要选", "给我选", "我想选", "选一下", "帮我报"};
 
     /** 推荐/查询词（出现即 RECOMMEND）。 */
     private static final String[] RECOMMEND_WORDS = {
@@ -50,15 +50,20 @@ public class RoutingAgent {
     /**
      * 意图分类：规则表 → LLM 兜底 → 降级 RECOMMEND。永不抛出异常。
      *
+     * <p>审查修复（误判修正）：CONFIRM 收紧为「整句只由确认词构成」（去掉确认词后仅剩
+     * 空白/标点）才算确认——否则「好的，推荐几门课」这类高频口语会被误判为确认、打断推荐；
+     * ENROLL 去掉裸「选课」（「选课时间是什么时候」等查询性话语不再误入选课链）。
+     *
      * @param message 用户消息，不应为 null
      * @return 意图（UNKNOWN 仅在 LLM 明确判定时返回，解析失败一律降级 RECOMMEND）
      */
     public Intent classify(String message) {
         String text = message == null ? "" : message.trim();
-        for (String word : CONFIRM_WORDS) {
-            if (text.contains(word)) {
-                return Intent.CONFIRM;
-            }
+        // CONFIRM：仅「确认词构成整个消息」才算（短句确认/回应「回复确认」提示）
+        String strippedConfirm = text.replaceAll("确认|确定|是的|好的|没问题|就选这个|执行", "");
+        if (!strippedConfirm.equals(text)
+                && strippedConfirm.replaceAll("[\\s，。！？!?,.~～、…]", "").isEmpty()) {
+            return Intent.CONFIRM;
         }
         for (String word : ENROLL_WORDS) {
             if (text.contains(word)) {

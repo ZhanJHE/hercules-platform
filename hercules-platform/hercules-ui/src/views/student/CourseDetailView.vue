@@ -20,7 +20,12 @@ const dialogVisible = ref(false)
 const courseId = computed(() => Number(route.params.id))
 
 onMounted(async () => {
-  course.value = await getCourse(courseId.value)
+  try {
+    course.value = await getCourse(courseId.value)
+  } catch {
+    // 错误提示已由 request 层弹出；此处吞掉拒绝避免未处理 Promise 反模式
+    // （详情失败保持骨架态，用户可返回列表重进）
+  }
 })
 
 async function onConfirmEnroll(target: Course): Promise<void> {

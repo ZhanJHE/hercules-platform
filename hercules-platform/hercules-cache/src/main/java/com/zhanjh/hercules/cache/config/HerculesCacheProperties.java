@@ -154,14 +154,27 @@ public class HerculesCacheProperties {
     /** 分布式回源锁开关（hercules.cache.load-lock.enabled），默认 true；Redis 不可用时自动跳过。 */
     private boolean loadLockEnabled = true;
 
-    /** 回源锁自动过期时长（hercules.cache.load-lock.ttl），默认 3s（防持有者宕机死锁）。 */
-    private Duration loadLockTtl = Duration.ofSeconds(3);
+    /**
+     * 回源锁自动过期时长（hercules.cache.load-lock.ttl），默认 5s。
+     *
+     * <p>审查修复（S1）：锁 TTL 必须大于「锁内最坏耗时」（remote.get ≤200ms + loader
+     * 语句超时 3s + remote.put ≤200ms ≈ 3.4s）——3s 与语句超时同值时，慢查询下锁会在
+     * 回源完成前过期，另一实例可重新抢锁造成跨实例双重回源，分布式锁在最该生效的场景失效。
+     * 装配时由 CacheConfig 校验：ttl &gt; 3s 且 poll-budget &gt; ttl。
+     */
+    private Duration loadLockTtl = Duration.ofSeconds(5);
 
     /** 未抢到锁时探测 L2 的间隔（hercules.cache.load-lock.poll-interval），默认 50ms。 */
     private Duration loadLockPollInterval = Duration.ofMillis(50);
 
-    /** 未抢到锁时等待队长的总预算（hercules.cache.load-lock.poll-budget），默认 2s，超时走安全阀自行回源。 */
-    private Duration loadLockPollBudget = Duration.ofSeconds(2);
+    /**
+     * 未抢到锁时等待队长的总预算（hercules.cache.load-lock.poll-budget），默认 6s。
+     *
+     * <p>审查修复（S1）：预算必须大于锁 TTL——否则等待者在锁持有者正常回源期间就放弃
+     * 并走安全阀自行回源（双重回源）；预算 6s ≥ 锁 TTL 5s &gt; 最坏持锁 3.4s，
+     * 正常时等待者恰好在队长完成写回后从 L2 命中。
+     */
+    private Duration loadLockPollBudget = Duration.ofSeconds(6);
 
     /**
      * 读取熔断装饰器开关。

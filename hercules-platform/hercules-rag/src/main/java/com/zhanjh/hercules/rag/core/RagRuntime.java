@@ -31,7 +31,8 @@ import java.nio.file.Path;
  * 任一环节失败即进入 {@link Status#UNAVAILABLE}，检索侧返回空——对话链路永不降级为空。
  *
  * <p>状态机：DISABLED（默认）→ INITIALIZING → READY / UNAVAILABLE；
- * UNAVAILABLE 后每次 ensureReady 可重试（下次调用重新尝试初始化）。
+ * UNAVAILABLE 并非终态——按 hercules.rag.retry-cooldown（默认 30s）冷却后自动重试
+ * （审查修复 FR-RAG-01：服务端故障恢复后无需重启应用即可自愈）。
  *
  * <p>线程安全性：ensureReady 同步；READY 后 embedding/向量库均为线程安全组件。
  *
@@ -78,6 +79,9 @@ public class RagRuntime {
     /** 当前状态。 */
     private volatile Status status = Status.DISABLED;
 
+    /** UNAVAILABLE 后允许下次重试的最早时刻（毫秒时间戳，冷却期内直接跳过）。 */
+    private volatile long nextRetryAtMillis = 0;
+
     /** 就绪后的 embedding 模型（仅 READY 时非空）。 */
     private volatile EmbeddingModel embeddingModel;
 
@@ -99,10 +103,18 @@ public class RagRuntime {
     }
 
     /**
-     * 确保就绪：首次调用时惰性初始化；失败进入 UNAVAILABLE（下次调用重试）。
+     * 确保就绪：首次调用时惰性初始化；失败进入 UNAVAILABLE（按冷却间隔自动重试）。
+     *
+     * <p>审查修复（FR-RAG-01）：UNAVAILABLE 不再是终态——冷却期（hercules.rag.retry-cooldown，
+     * 默认 30s）后下次调用重新尝试初始化，服务端故障（RediSearch 未就绪/模型文件未挂载）
+     * 恢复后无需重启应用即可自愈；冷却期内直接返回避免频繁重建（同步锁 + 幂等模型加载成本高）。
      */
     public synchronized void ensureReady() {
-        if (status == Status.READY || status == Status.UNAVAILABLE) {
+        if (status == Status.READY) {
+            return;
+        }
+        if (status == Status.UNAVAILABLE && System.currentTimeMillis() < nextRetryAtMillis) {
+            // 冷却期内跳过：避免每次检索都触发一次昂贵的失败初始化
             return;
         }
         status = Status.INITIALIZING;
@@ -132,10 +144,12 @@ public class RagRuntime {
             log.info("[hercules-rag] 就绪：index={} prefix={} dims={}",
                     props.getIndexName(), props.getPrefix(), model.dimensions());
         } catch (Exception e) {
-            log.warn("[hercules-rag] 初始化失败，RAG 降级为不可用（检索返回空，对话不受影响）", e);
+            log.warn("[hercules-rag] 初始化失败，RAG 降级为不可用（检索返回空，对话不受影响），{} 秒后自动重试",
+                    props.getRetryCooldown().toSeconds(), e);
             this.embeddingModel = null;
             this.vectorStore = null;
             status = Status.UNAVAILABLE;
+            nextRetryAtMillis = System.currentTimeMillis() + props.getRetryCooldown().toMillis();
         }
     }
 

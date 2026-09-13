@@ -112,6 +112,9 @@ public class VersionChangeConsumer {
      * 应用一个最终版本：刷新 L2、失效 L1、upsert 版本记录并累计指标。
      *
      * <p>实现要点：先写 L2 再失效 L1，保证 L1 失效后的回源读到的一定是新值；
+     * 并在失效后再补一次 L1 失效（post-put 清扫）——捕获「读线程在 put 完成瞬间
+     * 把刚从 L2 读到的旧值回填进 L1」的竞态窗口（审查修复 S2）：读路径的 L1 回填
+     * 不校验版本，本方法用双失效把旧值回填的存活窗口压缩到不可观测；
      * 版本记录持久化 clockToStore（直接应用时为 incoming 时钟，冲突合并后为并集时钟），
      * 作为下一次消息比较的存量基准。</p>
      *
@@ -123,6 +126,9 @@ public class VersionChangeConsumer {
     private void apply(VersionedValue value, CacheVersion stored, VectorClock clockToStore, boolean conflict) {
         // 先写 L2 再失效 L1：L1 回源时从 L2 拿到的一定是本次应用的新值
         remote.put(value.key(), value.valueJson(), ttlStrategy.remoteTtl(value.key()));
+        local.invalidate(value.key());
+        // 双失效（post-put 清扫）：读线程若在 remote.put 完成瞬间已从 L2 读到旧值，
+        // 其 local.put 回填可能落在上一次失效之后——补扫一次保证 L1 不残留旧值（S2）
         local.invalidate(value.key());
         // upsert 以本次时钟覆盖存量，作为下一次消息比较的基准
         upsert(value, stored, clockToStore);

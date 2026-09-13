@@ -2,6 +2,8 @@ package com.zhanjh.hercules.rag.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.time.Duration;
+
 /**
  * RAG 检索配置项（前缀 hercules.rag，阶段 E）。
  *
@@ -43,6 +45,14 @@ public class RagProperties {
 
     /** 建索引互斥锁 TTL 秒数（SET NX，防多实例并发重建）。 */
     private long indexLockTtlSeconds = 300;
+
+    /**
+     * UNAVAILABLE 后的重试冷却（hercules.rag.retry-cooldown），默认 30s。
+     *
+     * <p>审查修复（FR-RAG-01）：RAG 初始化失败后按此间隔自动重试——服务端故障
+     * （RediSearch 未就绪/模型文件未挂载）恢复后无需重启应用即可自愈，而非永久降级。
+     */
+    private Duration retryCooldown = Duration.ofSeconds(30);
 
     /** 本地 ONNX embedding 参数。 */
     private Embedding embedding = new Embedding();
@@ -200,6 +210,17 @@ public class RagProperties {
             throw new IllegalArgumentException("hercules.rag.index-lock-ttl-seconds 必须 >= 1，实际值: " + indexLockTtlSeconds);
         }
         this.indexLockTtlSeconds = indexLockTtlSeconds;
+    }
+
+    public Duration getRetryCooldown() {
+        return retryCooldown;
+    }
+
+    public void setRetryCooldown(Duration retryCooldown) {
+        if (retryCooldown == null || retryCooldown.isNegative()) {
+            throw new IllegalArgumentException("hercules.rag.retry-cooldown 不允许为负，实际值: " + retryCooldown);
+        }
+        this.retryCooldown = retryCooldown;
     }
 
     public Embedding getEmbedding() {

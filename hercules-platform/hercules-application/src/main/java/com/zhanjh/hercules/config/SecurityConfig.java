@@ -72,6 +72,10 @@ public class SecurityConfig {
             throws Exception {
         http
                 .csrf(AbstractHttpConfigurer::disable)
+                // 审查加固（FR-NET-02）：启用 Spring Security 的 CORS 处理链——
+                // 跨域由网关 CorsWebFilter 统一处理（白名单来源），此处放行经网关的跨域请求
+                .cors(cors -> {
+                })
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(WHITELIST).permitAll()

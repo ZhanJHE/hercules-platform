@@ -79,7 +79,7 @@
 
 37. **Docker 镜像源多备几个**：默认 `docker.m.daocloud.io` 与 registry-1.docker.io 拉取都 EOF 时，`docker.1ms.run` 可用。做法：从可用源 pull 后 `docker tag` 成 `${DOCKER_MIRROR}` 默认名（compose 按名解析），换源对 compose 透明。
 38. **HuggingFace 直连 TLS 被阻断，hf-mirror 可 curl 直连**：pwsh 的 `Invoke-WebRequest` 报 SSL 失败只是本地 .NET 栈问题，**用 `curl.exe` 下载**（大文件模型走 curl）。模型文件下载后核对字节数。
-39. **Spring AI transformers → DJL PyTorch 引擎首次加载要从 `publish.djl.ai` 下载 libtorch（约 200MB），该站 TLS 时通时断**：失败表现为 `Failed to save pytorch index file`（根因 `SSLHandshakeException`），RAG 降级 UNAVAILABLE——**不是代码问题，重试即可**（`GET /api/v1/debug/rag-status` 触发重试）；配 `DJL_CACHE_DIR` 持久卷避免重建容器重下。
+39. **Spring AI transformers → DJL PyTorch 引擎首次加载要从 `publish.djl.ai` 下载 libtorch（约 200MB），该站 TLS 时通时断**：失败表现为 `Failed to save pytorch index file`（根因 `SSLHandshakeException`），RAG 降级 UNAVAILABLE——**不是代码问题**；审查修复 FR-RAG-01 后 UNAVAILABLE 非终态：按 `hercules.rag.retry-cooldown`（默认 30s）冷却自动重试（检索或 `GET /api/v1/debug/rag-status` 即触发），网络恢复后自动 READY，无需重启应用；配 `DJL_CACHE_DIR` 持久卷避免重建容器重下。
 40. **火山方舟 API 三个错误码要区分**：`ModelNotOpen`=模型没在控制台开通；`InvalidEndpointOrModel.NotFound`=开通条目与实际可调 ID 未对齐（实测 glm-4.5-air 开通了但调用一直 404）；`UnsupportedModel`=模型不支持该网关。编程模型走**编程网关 `/api/coding/v3`**（如 doubao-seed-2.0-lite）。探测是否可用：POST chat/completions，返回 `choices` 即通。方舟 models 列表含 Shutdown/Retiring 下线模型，别只看列表。
 41. **YAML 键值末尾冒号被 SnakeYAML 当映射分隔**：`prefix: rag:course:` 会解析错乱 → 值加引号 `"rag:course:"`。
 42. **`@ConditionalOnMissingBean` 放在 `@Component` 类上不生效**（组件扫描已先注册）：做法：放 `@Bean` 方法里注册，测试用 Mockito mock 提供器。

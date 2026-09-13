@@ -40,7 +40,7 @@ import java.util.Optional;
  * @since 0.2.0
  */
 @Component
-@ConditionalOnProperty(prefix = "hercules.rag", name = {"enabled", "index-on-startup"}, havingValue = "true")
+@ConditionalOnProperty(prefix = "hercules.rag", name = "enabled", havingValue = "true")
 public class SyllabusIndexer implements ApplicationRunner {
 
     /** 日志记录器。 */
@@ -97,6 +97,12 @@ public class SyllabusIndexer implements ApplicationRunner {
      */
     @Override
     public void run(ApplicationArguments args) {
+        // 审查修复（FR-RAG-02）：index-on-startup=false 时跳过启动建索引，
+        // 但 Bean 仍需装配（此前条件含 index-on-startup → 关闭后 debug/rag-reindex 手动重建不可用）
+        if (!props.isIndexOnStartup()) {
+            log.info("[hercules-rag] index-on-startup=false，跳过启动建索引（可用 debug/rag-reindex 手动重建）");
+            return;
+        }
         IndexResult result = reindex(false);
         if (result.ok()) {
             log.info("[hercules-rag] 启动建索引完成：{} 篇文档{}", result.docs(), result.skipped() ? "（标记命中，跳过）" : "");
@@ -227,15 +233,26 @@ public class SyllabusIndexer implements ApplicationRunner {
     }
 
     /**
-     * 清理旧文档：scan 前缀键逐个 DEL（保留索引，FT.CREATE 幂等）。
+     * 清理旧文档：SCAN 前缀键逐个 DEL（保留索引，FT.CREATE 幂等）。
+     *
+     * <p>审查修复（FR-RAG-03）：KEYS 换成 SCAN——KEYS 是 O(N) 全键扫描且阻塞 Redis
+     * 主线程，键规模大时会卡掉同实例的 L2 缓存/锁/会话；SCAN 游标分批（每批 500）不阻塞。
      */
     private void clearOldDocuments() {
         Optional<redis.clients.jedis.JedisPooled> nativeClient = runtime.getVectorStore().getNativeClient();
         nativeClient.ifPresent(jedis -> {
-            java.util.Set<String> keys = jedis.keys(props.getPrefix() + "*");
+            java.util.List<String> keys = new java.util.ArrayList<>();
+            redis.clients.jedis.params.ScanParams params =
+                    new redis.clients.jedis.params.ScanParams().match(props.getPrefix() + "*").count(500);
+            String cursor = "0";
+            do {
+                redis.clients.jedis.resps.ScanResult<String> batch = jedis.scan(cursor, params);
+                keys.addAll(batch.getResult());
+                cursor = batch.getCursor();
+            } while (!"0".equals(cursor));
             if (!keys.isEmpty()) {
                 jedis.del(keys.toArray(new String[0]));
-                log.info("[hercules-rag] 清理旧文档 {} 个（前缀 {}）", keys.size(), props.getPrefix());
+                log.info("[hercules-rag] 清理旧文档 {} 个（前缀 {}，SCAN 分批）", keys.size(), props.getPrefix());
             }
         });
     }

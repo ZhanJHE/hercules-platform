@@ -28,6 +28,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -101,7 +102,11 @@ class AgentOrchestratorTest {
 
         assertThat(text).isEqualTo("推荐《程序设计基础》，它是专业基础课。");
         assertThat(orchestration.metadata().get()).containsEntry("candidateCount", 2);
-        verify(traceMapper).insert(any(com.zhanjh.hercules.model.AgentTrace.class));
+        // FR-MA-06 完整化：handle() 额外落一条 ROUTING trace（路由 + 推荐各一条）
+        ArgumentCaptor<AgentTrace> captor = ArgumentCaptor.forClass(AgentTrace.class);
+        verify(traceMapper, times(2)).insert(captor.capture());
+        assertThat(captor.getAllValues()).extracting(AgentTrace::getAgentName)
+                .containsExactlyInAnyOrder(AgentType.ROUTING.name(), AgentType.RECOMMENDATION.name());
     }
 
     /**
@@ -197,8 +202,9 @@ class AgentOrchestratorTest {
         // 必须消费完整流：trace 在 doOnComplete 中落库
         orchestrator.handle(ctx("推荐几门课")).tokens().collectList().block();
 
+        // FR-MA-06：handle() 先落 ROUTING，流完成再落 RECOMMENDATION——最后一条即推荐 trace
         ArgumentCaptor<AgentTrace> captor = ArgumentCaptor.forClass(AgentTrace.class);
-        verify(traceMapper).insert(captor.capture());
+        verify(traceMapper, times(2)).insert(captor.capture());
         assertThat(captor.getValue().getAgentName()).isEqualTo(AgentType.RECOMMENDATION.name());
         assertThat(captor.getValue().getLlmLatencyMs()).isGreaterThanOrEqualTo(60);
     }
@@ -214,8 +220,9 @@ class AgentOrchestratorTest {
 
         orchestrator.handle(ctx("帮我选 CS101")).tokens().collectList().block();
 
+        // FR-MA-06：handle() 先落 ROUTING，enroll 再落 SCHEDULING——最后一条即排课校验 trace
         ArgumentCaptor<AgentTrace> captor = ArgumentCaptor.forClass(AgentTrace.class);
-        verify(traceMapper).insert(captor.capture());
+        verify(traceMapper, times(2)).insert(captor.capture());
         assertThat(captor.getValue().getAgentName()).isEqualTo(AgentType.SCHEDULING.name());
         assertThat(captor.getValue().getLlmLatencyMs()).isZero();
     }

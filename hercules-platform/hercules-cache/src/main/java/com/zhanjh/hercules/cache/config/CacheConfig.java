@@ -20,6 +20,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import java.time.Duration;
+
 /**
  * 缓存模块装配配置：注册 L1 实现、TTL 策略、统计器与多级缓存门面四个 Bean。
  *
@@ -172,7 +174,58 @@ public class CacheConfig {
                                                          SingleFlight singleFlight,
                                                          CacheLoadLock loadLock,
                                                          HerculesCacheProperties props) {
+        // 审查修复（S1/G6）：装配期校验跨模块时序参数耦合——错误配置拒绝启动而非带病运行
+        validateProps(props);
         return new MultiLevelCacheManager(local, remote.getIfAvailable(), ttlStrategy, stats,
                 singleFlight, loadLock, props);
+    }
+
+    /**
+     * 缓存配置装配期校验（审查修复 S1/G6）：参数间约束错误直接拒绝启动。
+     *
+     * <p>S1：锁 TTL 必须大于「SQL 语句超时 3s + Redis 预算 0.4s」（锁内最坏耗时 ≈3.4s）——
+     * 同值时慢查询下锁在回源完成前过期，另一实例重新抢锁造成跨实例双重回源；
+     * 等待预算必须大于锁 TTL——否则等待者在队长正常回源期间放弃，走安全阀双重回源。
+     *
+     * <p>G6：0/负 TTL 会产生永生键（Redis SET 无 EX）或即写即过期（L1）；空列表键前缀
+     * 使所有键被 FixedTTLStrategy 判为列表键。
+     *
+     * @param props 缓存配置
+     * @throws IllegalStateException 配置违反约束时
+     */
+    private static void validateProps(HerculesCacheProperties props) {
+        Duration lockTtl = props.getLoadLockTtl();
+        if (lockTtl == null || lockTtl.compareTo(Duration.ofSeconds(3)) <= 0) {
+            throw new IllegalStateException(
+                    "hercules.cache.load-lock.ttl 必须大于 SQL 语句超时 3s（锁内最坏耗时 ≈3.4s，建议 ≥5s），当前：" + lockTtl);
+        }
+        Duration pollBudget = props.getLoadLockPollBudget();
+        if (pollBudget == null || pollBudget.compareTo(lockTtl) <= 0) {
+            throw new IllegalStateException(
+                    "hercules.cache.load-lock.poll-budget 必须大于 load-lock.ttl（否则等待者在队长回源期间提前放弃，双重回源），当前："
+                            + pollBudget + " ≤ " + lockTtl);
+        }
+        requirePositive(props.getLocalTtl(), "local-ttl");
+        requirePositive(props.getRemoteTtl(), "remote-ttl");
+        requirePositive(props.getListTtl(), "list-ttl");
+        if (props.getListKeyPrefix() == null || props.getListKeyPrefix().isBlank()) {
+            throw new IllegalStateException("hercules.cache.list-key-prefix 不能为空（空前缀会使所有键被识别为列表键）");
+        }
+        if (props.getTtlOverrideCap() < 1) {
+            throw new IllegalStateException("hercules.cache.ttl-override-cap 必须 ≥ 1，当前：" + props.getTtlOverrideCap());
+        }
+    }
+
+    /**
+     * 校验 TTL 配置为正数（0/负数会产生永生键或即写即过期的病态缓存）。
+     *
+     * @param duration TTL 值
+     * @param name     配置项名（错误提示用）
+     * @throws IllegalStateException TTL 非正数时
+     */
+    private static void requirePositive(Duration duration, String name) {
+        if (duration == null || duration.isZero() || duration.isNegative()) {
+            throw new IllegalStateException("hercules.cache." + name + " 必须为正数，当前：" + duration);
+        }
     }
 }

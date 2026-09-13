@@ -47,6 +47,33 @@ public interface AuthStorePort {
     void deleteRefreshToken(String uuid);
 
     /**
+     * 读取并<b>原子删除</b> Refresh Token（审查加固 FR-AUTH-01：旋转刷新一次性消费）。
+     *
+     * <p>语义：取走该 refresh 对应的 userId 并立即作废（Redis GETDEL / 内存 remove）。
+     * 与「先 GET 再 DEL」的区别：并发两个 /refresh 携带同一 refreshToken 时，只有第一个
+     * 能取到 userId（另一个得到 null → 401），杜绝令牌重放换签；先 GET 后 DEL 的
+     * 两步之间窗口期两个请求都能换到新 Token 对。
+     *
+     * @param uuid 刷新令牌
+     * @return 用户主键；不存在/已过期/已被消费返回 null
+     * @throws RuntimeException Redis 故障时抛出（调用方 fail-closed）
+     */
+    Long getAndDeleteRefreshUserId(String uuid);
+
+    /**
+     * 仅当 refresh 属于指定用户时删除（审查加固 FR-AUTH-01：登出吊销越权防护）。
+     *
+     * <p>语义：GET 比对 userId，一致才 DEL（Redis 用 Lua 保证原子）。防止用户 A 拿着
+     * 自己的 access token 提交「猜到的/捡到的」他人 refreshToken 把对方登出。
+     *
+     * @param uuid   刷新令牌
+     * @param userId 主张的属主（当前认证用户）
+     * @return true-确实属于该用户且已删除；false-不属于或不存在（不删除）
+     * @throws RuntimeException Redis 故障时抛出（调用方 fail-closed）
+     */
+    boolean deleteRefreshTokenIfOwner(String uuid, long userId);
+
+    /**
      * 将 Access Token 的 jti 写入黑名单（登出）。
      *
      * @param jti       JWT 唯一 ID

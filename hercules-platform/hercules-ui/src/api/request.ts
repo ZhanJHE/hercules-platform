@@ -9,7 +9,7 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 import { getAccessToken } from './tokenBox'
-import { createRefreshCoordinator } from './authRefresh'
+import { refreshCoordinator } from './refreshCoordinator'
 
 /** 业务/API 错误：code 为 HTTP 或业务状态码。 */
 export class ApiError extends Error {
@@ -20,17 +20,6 @@ export class ApiError extends Error {
     this.code = code
   }
 }
-
-/** 裸 axios 实例：刷新请求与业务请求共用（无业务拦截器）。 */
-const rawAxios = axios.create({ timeout: 20000 })
-
-/** 刷新协调器：成功仅更新 tokenBox；失败清空并跳登录。 */
-const coordinator = createRefreshCoordinator(
-  (url, body) => rawAxios.post(url, body),
-  () => {
-    window.location.assign('/login')
-  },
-)
 
 /** 业务 axios 实例：所有领域 api 使用。 */
 export const http = axios.create({ baseURL: '/api', timeout: 20000 })
@@ -64,7 +53,7 @@ http.interceptors.response.use(
     if (status === 401 && config && !config._retried && !config.url?.includes('/auth/')) {
       config._retried = true
       try {
-        const newToken = await coordinator.refreshOnce()
+        const newToken = await refreshCoordinator.refreshOnce()
         config.headers.Authorization = `Bearer ${newToken}`
         return http.request(config)
       } catch {

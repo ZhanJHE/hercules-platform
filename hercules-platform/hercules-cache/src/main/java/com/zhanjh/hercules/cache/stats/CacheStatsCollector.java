@@ -39,7 +39,7 @@ public class CacheStatsCollector {
     private final AtomicLong conflictDetected = new AtomicLong();
     /** Redis 降级次数累计（熔断 OPEN 快速失败或底层异常/超时，读路径跳过 L2 直连 DB）。 */
     private final AtomicLong redisDegraded = new AtomicLong();
-    /** Redis 熔断器当前状态名（CLOSED/HALF_OPEN/OPEN/UNKNOWN），由熔断装饰器经状态迁移事件更新。 */
+    /** Redis 熔断器当前状态名（CLOSED/HALF_OPEN/OPEN/UNKNOWN），由熔断装饰器采样式同步更新（protect() finally）。 */
     private volatile String redisCircuitState = "UNKNOWN";
 
     /**

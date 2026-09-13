@@ -32,12 +32,11 @@ export const useEnrollmentStore = defineStore('enrollment', {
       this.loading = true
       try {
         this.myEnrollments = await apiMyEnrollments()
-        const courses: Course[] = []
-        for (const enrollment of this.activeEnrollments) {
-          const course = await getCourse(enrollment.offeringId)
-          courses.push(course)
-        }
-        this.myCourses = courses
+        // 审查加固（FR-FE-04）：逐条 getCourse 串行（N 次往返）改 Promise.all 并行——
+        // 已选课程多时详情加载从 O(N) 串行降为单次往返
+        this.myCourses = await Promise.all(
+          this.activeEnrollments.map(e => getCourse(e.offeringId)),
+        )
       } finally {
         this.loading = false
       }

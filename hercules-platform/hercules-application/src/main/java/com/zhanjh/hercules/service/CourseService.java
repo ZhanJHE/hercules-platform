@@ -153,7 +153,10 @@ public class CourseService {
      */
     private PageResult<CourseView> queryDb(int page, int size, String keyword, Long semesterId) {
         Page<CourseView> p = new Page<>(page, size);
-        String kw = (keyword == null || keyword.isBlank()) ? null : keyword.trim();
+        // 审查修复（FR-CACHE-01）：与 CacheKeys.courseList 的归一化保持一致（trim + toLowerCase）——
+        // 此前仅 trim，导致 "CS101" 与 "cs101" 命中不同缓存键但查同一批数据（重复回源/缓存膨胀）
+        String kw = (keyword == null || keyword.isBlank())
+                ? null : keyword.trim().toLowerCase(java.util.Locale.ROOT);
         IPage<CourseView> result = offeringMapper.selectViewPage(p, semesterId, kw);
         return new PageResult<>(result.getTotal(), result.getCurrent(), result.getSize(), result.getRecords());
     }

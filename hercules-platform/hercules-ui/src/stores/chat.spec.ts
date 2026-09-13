@@ -1,18 +1,22 @@
 /**
- * 对话 store 单元测试（阶段 G/越权收敛）：会话重置与会话失效（403）恢复路径。
+ * 对话 store 单元测试（阶段 G/越权收敛 + FR-FE-02）：会话重置、403 失效恢复、历史回读与会话持久化。
  *
  * <p>会话归属由服务端强制（sessionId 首次使用时绑定用户），本文件只验证客户端的
- * 配合行为：重置会换发新 sessionId 并复位状态机；收到 403 回调后重建会话并提示重发。
+ * 配合行为：重置换发新 sessionId 并复位状态机；403 回调后重建会话并提示重发；
+ * restore() 按用户维度回读历史（刷新不丢多轮上下文）。
  *
  * @author zhanjh
  * @since 0.1.0
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 // 拦截对话 API：由用例自行驱动 handlers（避免真实 fetch 与 SSE 解析）
-const { streamChatMock } = vi.hoisted(() => ({ streamChatMock: vi.fn() }))
-vi.mock('@/api/chat', () => ({ streamChat: streamChatMock }))
+const { streamChatMock, getChatHistoryMock } = vi.hoisted(() => ({
+  streamChatMock: vi.fn(),
+  getChatHistoryMock: vi.fn(),
+}))
+vi.mock('@/api/chat', () => ({ streamChat: streamChatMock, getChatHistory: getChatHistoryMock }))
 
 import { useChatStore } from './chat'
 
@@ -22,10 +26,24 @@ interface TestHandlers {
   onSessionInvalid?: () => void
 }
 
-describe('useChatStore（会话重置与失效恢复）', () => {
+// node 测试环境无 localStorage：注入内存 stub（会话持久化依赖）
+const storageStub = new Map<string, string>()
+
+describe('useChatStore（会话重置、失效恢复与历史回读）', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     streamChatMock.mockReset()
+    getChatHistoryMock.mockReset()
+    storageStub.clear()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storageStub.get(key) ?? null,
+      setItem: (key: string, value: string) => void storageStub.set(key, value),
+      removeItem: (key: string) => void storageStub.delete(key),
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
   })
 
   it('reset 换发新 sessionId 并清空消息，同时复位状态机', () => {
@@ -71,5 +89,47 @@ describe('useChatStore（会话重置与失效恢复）', () => {
     const resendSessionId = calls[calls.length - 1]?.[0]
     expect(resendSessionId).toBe(store.sessionId)
     expect(resendSessionId).not.toBe(staleSessionId)
+  })
+
+  it('restore 按持久化 sessionId 回读历史，映射为前端消息模型', async () => {
+    storageStub.set('hercules.chat.session.anonymous', 'saved-session')
+    getChatHistoryMock.mockResolvedValue([
+      { role: 'user', content: '你好' },
+      { role: 'assistant', content: '你好，有什么可以帮你？' },
+    ])
+
+    const store = useChatStore()
+    await store.restore()
+
+    expect(store.sessionId).toBe('saved-session')
+    expect(store.messages).toEqual([
+      { role: 'user', content: '你好' },
+      { role: 'assistant', content: '你好，有什么可以帮你？' },
+    ])
+    expect(getChatHistoryMock).toHaveBeenCalledWith('saved-session')
+  })
+
+  it('restore 遇 403（会话归属他人）：重建会话并持久化新 ID', async () => {
+    storageStub.set('hercules.chat.session.anonymous', 'stale-session')
+    getChatHistoryMock.mockRejectedValue({ code: 403, message: '会话归属他人' })
+
+    const store = useChatStore()
+    await store.restore()
+
+    expect(store.sessionId).not.toBe('stale-session')
+    expect(store.messages).toEqual([])
+    // 新会话 ID 已持久化，供后续发送复用（避免再次命中 403）
+    expect(storageStub.get('hercules.chat.session.anonymous')).toBe(store.sessionId)
+  })
+
+  it('会话 ID 按用户隔离持久化（换账号不串历史）', () => {
+    storageStub.set('hercules.profile', JSON.stringify({ username: 'stu001', role: 'STUDENT' }))
+
+    const store = useChatStore()
+    store.persistSession()
+
+    expect(storageStub.get('hercules.chat.session.stu001')).toBe(store.sessionId)
+    // 匿名键从未被写入（Map 无该键返回 undefined）
+    expect(storageStub.get('hercules.chat.session.anonymous')).toBeUndefined()
   })
 })

@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -37,12 +38,16 @@ import java.util.List;
  *   <li>…</li>
  * </ul>
  *
+ * <p>开关（审查修复 FR-AUTH-03）：hercules.auth.seed-demo-accounts=false 时整个播种器不装配
+ * （生产环境必须关闭——内置固定口令的演示账号是现实风险；默认 true 保持开发/演示开箱即用）。
+ *
  * <p>线程安全性：启动期单线程执行。
  *
  * @author zhanjh
  * @since 0.1.0
  */
 @Component
+@ConditionalOnProperty(name = "hercules.auth.seed-demo-accounts", havingValue = "true", matchIfMissing = true)
 @Order(Ordered.HIGHEST_PRECEDENCE + 1) // 晚于 TestDataSeeder（+0）：学生数据先就位再挂演示账号
 public class AuthUserSeeder implements ApplicationRunner {
 

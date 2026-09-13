@@ -3,6 +3,7 @@ package com.zhanjh.hercules.controller;
 import com.zhanjh.hercules.auth.AuthProperties;
 import com.zhanjh.hercules.auth.AuthStorePort;
 import com.zhanjh.hercules.auth.JwtUtil;
+import com.zhanjh.hercules.auth.LoginRateLimiter;
 import com.zhanjh.hercules.common.BusinessException;
 import com.zhanjh.hercules.common.R;
 import com.zhanjh.hercules.mapper.UserMapper;
@@ -95,26 +96,30 @@ public class AuthController {
     private final JwtUtil jwtUtil;
     private final AuthStorePort authStore;
     private final AuthProperties authProps;
+    private final LoginRateLimiter loginRateLimiter;
 
     /**
      * 构造注入。
      *
-     * @param userMapper      用户表访问接口
-     * @param passwordEncoder BCrypt 编码器（比对用）
-     * @param jwtUtil         JWT 工具
-     * @param authStore       认证存储（refresh/黑名单）
-     * @param authProps       认证配置（TTL）
+     * @param userMapper        用户表访问接口
+     * @param passwordEncoder   BCrypt 编码器（比对用）
+     * @param jwtUtil           JWT 工具
+     * @param authStore         认证存储（refresh/黑名单）
+     * @param authProps         认证配置（TTL）
+     * @param loginRateLimiter  登录失败限流器（暴力破解防线，FR-AUTH-02）
      */
     public AuthController(UserMapper userMapper,
                           PasswordEncoder passwordEncoder,
                           JwtUtil jwtUtil,
                           AuthStorePort authStore,
-                          AuthProperties authProps) {
+                          AuthProperties authProps,
+                          LoginRateLimiter loginRateLimiter) {
         this.userMapper = userMapper;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
         this.authStore = authStore;
         this.authProps = authProps;
+        this.loginRateLimiter = loginRateLimiter;
     }
 
     /**
@@ -131,8 +136,14 @@ public class AuthController {
     public R<TokenResponse> login(@RequestBody @jakarta.validation.Valid LoginRequest request,
                                   HttpServletRequest httpRequest) {
         String ip = clientIp(httpRequest);
+        // 审查加固（FR-AUTH-02）：锁定期间拒绝登录（429）
+        loginRateLimiter.checkNotLocked(request.username());
         User user = userMapper.selectOne(new QueryWrapper<User>().eq("username", request.username()));
-        if (user == null || !passwordEncoder.matches(request.password(), user.getPassword())) {
+        // 防用户名枚举：用户不存在也执行一次 BCrypt 比对（占位密文），抹平响应时间差
+        boolean matched = passwordEncoder.matches(request.password(),
+                user == null ? LoginRateLimiter.DUMMY_PASSWORD_HASH : user.getPassword());
+        if (user == null || !matched) {
+            loginRateLimiter.recordFailure(request.username());
             AUDIT.warn("[AUTH-AUDIT] LOGIN_FAILURE username={} ip={} reason=BAD_CREDENTIALS",
                     request.username(), ip);
             throw new BusinessException(401, "用户名或密码错误");
@@ -142,6 +153,7 @@ public class AuthController {
                     request.username(), ip);
             throw new BusinessException(401, "账号已停用");
         }
+        loginRateLimiter.reset(request.username());
         TokenResponse response = issueTokens(user);
         AUDIT.info("[AUTH-AUDIT] LOGIN_SUCCESS username={} ip={} role={} studentId={}",
                 user.getUsername(), ip, user.getRole(), user.getStudentId());
@@ -151,16 +163,18 @@ public class AuthController {
     /**
      * 刷新：旋转式换取新 Token 对（旧 refreshToken 立即作废）。
      *
-     * <p>实现要点：fail-closed —— refreshToken 不存在或 Redis 故障都按失败处理，
-     * 提示用户重新登录（不牺牲安全性换可用性）。
+     * <p>审查加固（FR-AUTH-01）：改用「读取并原子删除」（GETDEL）——并发两个 /refresh
+     * 携带同一 refreshToken 时，只有第一个能取到 userId（另一个得到 null → 401），
+     * 杜绝令牌重放换签；先 GET 后 DEL 的两步窗口期两个请求都能换到新 Token 对。
      *
      * @param request 刷新请求体
      * @return 新 Token 对与用户信息
-     * @throws BusinessException code=401 刷新令牌无效或已过期
+     * @throws BusinessException code=401 刷新令牌无效/已过期/已被消费
      */
     @PostMapping("/refresh")
     public R<TokenResponse> refresh(@RequestBody @jakarta.validation.Valid RefreshRequest request) {
-        Long userId = authStore.getRefreshUserId(request.refreshToken());
+        // 原子取走：成功即作废，重复提交/并发重放拿到的都是 null → 401
+        Long userId = authStore.getAndDeleteRefreshUserId(request.refreshToken());
         if (userId == null) {
             throw new BusinessException(401, "刷新令牌无效或已过期");
         }
@@ -168,8 +182,6 @@ public class AuthController {
         if (user == null || user.getStatus() == null || user.getStatus() != 1) {
             throw new BusinessException(401, "账号不存在或已停用");
         }
-        // 旋转：旧 refreshToken 一次性作废
-        authStore.deleteRefreshToken(request.refreshToken());
         return R.ok(issueTokens(user));
     }
 
@@ -206,7 +218,9 @@ public class AuthController {
             }
         }
         if (request != null && request.refreshToken() != null && !request.refreshToken().isBlank()) {
-            authStore.deleteRefreshToken(request.refreshToken());
+            // 审查加固（FR-AUTH-01）：仅当 refresh 属于当前用户才吊销——防止他人拿自己
+            // 的 access token 提交「猜到的/捡到的」refreshToken 把对方登出（原子比对删除）
+            authStore.deleteRefreshTokenIfOwner(request.refreshToken(), principal.userId());
         }
         AUDIT.info("[AUTH-AUDIT] LOGOUT username={} ip={} jti={}", principal.username(), ip, principal.jti());
         return R.ok(Map.of("loggedOut", true));

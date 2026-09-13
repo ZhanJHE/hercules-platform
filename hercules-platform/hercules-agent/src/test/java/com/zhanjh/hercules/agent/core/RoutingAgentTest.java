@@ -73,4 +73,29 @@ class RoutingAgentTest {
         assertThat(routingAgent.extractCourseRef("帮我选人工智能导论").name()).isEqualTo("人工智能导论");
         assertThat(routingAgent.extractCourseRef("帮我选")).isNull();
     }
+
+    /**
+     * 审查修复回归（FR-MA-02 误判修正）：CONFIRM 收紧为「整句只由确认词构成」——
+     * 短句确认仍识别，高频口语「好的，推荐几门课」不再被误判为确认打断推荐。
+     */
+    @Test
+    void confirmRequiresWholeMessageToBeConfirmation() {
+        assertThat(routingAgent.classify("好的")).isEqualTo(Intent.CONFIRM);
+        assertThat(routingAgent.classify("是的，就选这个")).isEqualTo(Intent.CONFIRM);
+        assertThat(routingAgent.classify("确认")).isEqualTo(Intent.CONFIRM);
+        // 「好的，推荐几门课」→ 规则命中 RECOMMEND（推荐词表），不消耗 LLM
+        assertThat(routingAgent.classify("好的，推荐几门课")).isEqualTo(Intent.RECOMMEND);
+        assertThat(llm.consumed()).isZero();
+    }
+
+    /**
+     * 审查修复回归：查询性话语（含裸「选课」字样）不再误入选课链——规则未命中走 LLM 兜底。
+     */
+    @Test
+    void queryPhrasesDoNotTriggerEnroll() {
+        llm.enqueue("{\"intent\": \"UNKNOWN\"}");
+        assertThat(routingAgent.classify("选课时间是什么时候")).isEqualTo(Intent.UNKNOWN);
+        llm.enqueue("{\"intent\": \"RECOMMEND\"}");
+        assertThat(routingAgent.classify("帮我看看有哪些 3 学分的课")).isEqualTo(Intent.RECOMMEND);
+    }
 }

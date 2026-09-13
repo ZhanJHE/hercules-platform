@@ -42,6 +42,17 @@ public class InMemoryAuthStore implements AuthStorePort {
     }
 
     @Override
+    public Long getAndDeleteRefreshUserId(String uuid) {
+        return refreshTokens.remove(uuid); // Map.remove：原子取走并删除，语义同 GETDEL
+    }
+
+    @Override
+    public boolean deleteRefreshTokenIfOwner(String uuid, long userId) {
+        // 比对属主：值一致才 remove（remove(key, value) 仅当当前值等于 value 时删除，原子）
+        return refreshTokens.remove(uuid, userId);
+    }
+
+    @Override
     public void blacklistJti(String jti, Duration remaining) {
         blacklist.put(jti, System.currentTimeMillis() + remaining.toMillis());
     }

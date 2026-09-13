@@ -304,7 +304,7 @@
     <tr><td><code>course:{offeringId}</code></td><td>班次详情（容量/已选人数/排课/教师）</td><td>60s / 300s</td><td><b>纳入版本链</b>：写库与 Binlog 两条路都经消费者（写 L2、清 L1、更新版本表）——强一致治理</td></tr>
     <tr><td><code>catalog:{courseId}</code> / <code>teacher:{teacherId}</code></td><td>课程目录 / 教师（冷数据）</td><td>60s / 300s</td><td><b>不进版本链</b>：无删除/改名接口，靠短 TTL 兜底</td></tr>
     <tr><td><code>course:list:{page}:{size}:{keyword}:{semesterId}</code></td><td>课程列表（分页）</td><td>10s / 10s</td><td><b>不进版本链</b>：10 秒最终一致窗口是有意取舍（列表是模糊浏览，不要求强一致）</td></tr>
-    <tr><td>回源锁</td><td>防击穿分布式锁</td><td>TTL 3s</td><td>SET NX 加锁 + Lua 脚本释放</td></tr>
+    <tr><td>回源锁</td><td>防击穿分布式锁</td><td>TTL 5s</td><td>SET NX 加锁 + Lua 脚本释放（审查修复 S1：TTL 原 3s &lt; SQL 超时 3s + Redis 预算 0.4s，慢查询下锁先过期 → 跨实例双重回源；改 5s 并装配期校验 &gt; 3s）</td></tr>
   </tbody>
 </table>
 
@@ -392,10 +392,12 @@ compare(other) → AFTER | BEFORE | EQUAL | CONCURRENT</code></pre>
 
 <h3>回源锁（防缓存击穿）</h3>
 <ul>
-  <li>L1/L2 都 miss 时，先抢<b>回源锁</b>（Redis <code>SET NX</code>，TTL 3s）；</li>
+  <li>L1/L2 都 miss 时，先抢<b>回源锁</b>（Redis <code>SET NX</code>，TTL 5s）；</li>
   <li>抢到锁的请求查 DB 并回填两级缓存，其他请求<b>等锁后直接读缓存</b>——热点 key 过期瞬间不会打垮 DB；</li>
+  <li>等锁总预算 <b>6s</b>（&gt; 锁 TTL 5s）：等待者不会在持有者回填完成前提前放弃，杜绝「等待者自行回源 → 双重回源」；</li>
   <li>释放用 <b>Lua 脚本</b>（先比较 value 再 DEL，防止误删他人锁）。</li>
 </ul>
+<div class="note good"><b>审查修复 S1（2026-09-13）</b>：锁 TTL 必须大于「SQL 超时 3s + Redis 命令预算 0.4s」的最坏持锁时长——原来 3s 在慢查询下会提前过期，锁过期瞬间多个等待者同时回源，击穿防护失效；改 5s 后与 6s 等待预算配对，装配期还加了参数校验（ttl &gt; 3s、budget &gt; ttl）防止配置漂移。另 <b>S2</b>：版本应用写 L2 后再清扫一次 L1（double-invalidate），压缩「并发读在 put 前一刻读到旧 L1」的残留竞态窗口。</div>
 
 <h3>熔断与降级</h3>
 <table>

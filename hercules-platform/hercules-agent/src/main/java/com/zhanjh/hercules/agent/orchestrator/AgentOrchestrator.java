@@ -109,6 +109,8 @@ public class AgentOrchestrator {
     public Orchestration handle(AgentContext ctx) {
         history.addUserTurn(ctx.sessionId(), ctx.message());
         Intent intent = routingAgent.classify(ctx.message());
+        // 路由意图落 trace（FR-MA-06 完整化：此前 ROUTING 从不记录）
+        traceWriter.write(ctx, AgentType.ROUTING, ctx.message(), intent.name(), true);
         return switch (intent) {
             case CONFIRM -> confirm(ctx);
             case ENROLL -> enroll(ctx, intent);
@@ -117,7 +119,12 @@ public class AgentOrchestrator {
     }
 
     /**
-     * 确认执行链：取出待确认请求 → 执行智能体写入选课。
+     * 确认执行链：取出待确认请求 → 用<b>最新已选快照</b>重跑冲突校验 → 执行智能体写入选课。
+     *
+     * <p>审查加固（TOCTOU）：ENROLL 与 CONFIRM 之间可能已选课程发生变化（例如用户从直连
+     * 接口另选了课、或有人退课腾出时间），若不重查则确认会绕过校验直接写入——重跑
+     * schedulingAgent.check 把「校验」与「执行」之间的窗口关闭；写路径自身仍会重查
+     * 学期/状态/重复/学分/容量（EnrollmentService），双层防御。
      *
      * @param ctx 对话上下文
      * @return 编排输出（整段文本）
@@ -125,7 +132,33 @@ public class AgentOrchestrator {
     private Orchestration confirm(AgentContext ctx) {
         Long courseId = history.takePendingEnrollment(ctx.sessionId());
         if (courseId == null) {
+            traceWriter.write(ctx, AgentType.EXECUTION, ctx.message(), "无待确认请求", false);
             return text("当前没有待确认的选课请求。可以先说「帮我选 XX」，通过冲突校验后再回复确认。", null);
+        }
+        // 角色检查先于课程查询：非学生不得探测待确认课程的存在性（审查加固）
+        if (!ctx.isStudent()) {
+            traceWriter.write(ctx, AgentType.EXECUTION, ctx.message(), "非学生角色拒绝执行", false);
+            return text("仅学生角色可以执行选课操作。", null);
+        }
+        CourseView course = courseQueryPort.detail(courseId);
+        if (course == null) {
+            traceWriter.write(ctx, AgentType.EXECUTION, ctx.message(), "待确认课程已不存在", false);
+            return text("该课程已下架，无法确认选课，请重新发起选课请求。", null);
+        }
+        List<CourseView> mine = ctx.isStudent() ? enrollmentPort.myEnrolledCourses(ctx.studentId()) : List.of();
+        SchedulingAgent.ConflictCheck recheck = schedulingAgent.check(course, mine);
+        if (!recheck.passed()) {
+            StringBuilder sb = new StringBuilder("《").append(course.getCourseName())
+                    .append("》当前无法确认选课：\n");
+            recheck.conflicts().forEach(c -> sb.append("- ").append(c).append("\n"));
+            sb.append("请调整后重新发起选课请求。");
+            traceWriter.write(ctx, AgentType.SCHEDULING, ctx.message(),
+                    String.join("；", recheck.conflicts()), false);
+            return text(sb.toString(), Map.of(
+                    "intent", "CONFIRM",
+                    "courseId", courseId,
+                    "passed", false,
+                    "conflicts", recheck.conflicts()));
         }
         ExecutionAgent.ExecOutcome outcome = executionAgent.confirmEnroll(ctx, courseId);
         traceWriter.write(ctx, AgentType.EXECUTION, ctx.message(), outcome.text(), outcome.success());
@@ -142,13 +175,16 @@ public class AgentOrchestrator {
     private Orchestration enroll(AgentContext ctx, Intent intent) {
         RoutingAgent.CourseRef ref = routingAgent.extractCourseRef(ctx.message());
         if (ref == null) {
+            traceWriter.write(ctx, AgentType.SCHEDULING, ctx.message(), "未解析出课程线索", false);
             return text("请告诉我要选的课程名称或编号，例如：帮我选 CS101，或帮我选《数据结构》。", null);
         }
         List<CourseView> matches = resolve(ref);
         if (matches.isEmpty()) {
+            traceWriter.write(ctx, AgentType.SCHEDULING, ctx.message(), "未找到匹配课程", false);
             return text("没有找到对应的课程。可以用「推荐课程」浏览当前可选列表。", null);
         }
         if (matches.size() > 1) {
+            traceWriter.write(ctx, AgentType.SCHEDULING, ctx.message(), "多门匹配，待用户指定", false);
             StringBuilder sb = new StringBuilder("找到多门匹配的课程，请指定课程编号：\n");
             matches.stream().limit(5).forEach(c -> sb.append("- [").append(c.getCourseCode()).append("] ")
                     .append(c.getCourseName()).append("（").append(c.getCredit()).append("学分）\n"));
@@ -164,7 +200,8 @@ public class AgentOrchestrator {
         data.put("passed", check.passed());
         data.put("conflicts", check.conflicts());
         traceWriter.write(ctx, AgentType.SCHEDULING, ctx.message(),
-                check.passed() ? "冲突校验通过" : String.join("；", check.conflicts()), true);
+                check.passed() ? "冲突校验通过" : "冲突：" + String.join("；", check.conflicts()),
+                check.passed());
         if (!check.passed()) {
             StringBuilder sb = new StringBuilder("《").append(course.getCourseName()).append("》无法选课：\n");
             check.conflicts().forEach(c -> sb.append("- ").append(c).append("\n"));

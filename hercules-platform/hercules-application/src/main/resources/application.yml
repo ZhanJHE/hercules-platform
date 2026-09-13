@@ -135,6 +135,8 @@ hercules:
       enabled: true        # Redis 熔断装饰器开关
     load-lock:
       enabled: true        # 分布式回源锁开关（Redis 不可用时自动跳过）
-      ttl: 3s              # 回源锁持有时长（SET NX PX）
+      # 审查修复（S1）：锁 TTL 必须大于「语句超时 3s + Redis 预算 0.4s」（最坏持锁 ≈3.4s），
+      # 且 poll-budget 必须大于锁 TTL——否则慢查询下锁先过期、等待者提前放弃，双重回源
+      ttl: 5s              # 回源锁持有时长（SET NX PX）
       poll-interval: 50ms  # 未抢到锁时探测 L2 的间隔
-      poll-budget: 2s      # 未抢到锁时等待队长的总预算，超时走安全阀自己回源
+      poll-budget: 6s      # 未抢到锁时等待队长的总预算，超时走安全阀自己回源

@@ -11,6 +11,7 @@ import com.zhanjh.hercules.model.agent.AgentContext;
 import com.zhanjh.hercules.model.agent.ChatTurn;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -28,6 +29,9 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import reactor.core.Disposable;
 
 /**
  * 自然语言对话接口（阶段 D）：POST /api/v1/chat 为 SSE 流式端点，
@@ -73,12 +77,17 @@ public class ChatController {
     /**
      * 对话请求体。
      *
+     * <p>长度上限（审查加固）：message 限 2000 字符——超长文本会直接喂付费 LLM 与 RAG
+     * embedding（计费放大），且多轮历史是内存态（内存 DoS）；sessionId 限 64 字符
+     * （前端 UUID 为 36 字符，留有裕量）。
+     *
      * @param sessionId 会话标识（前端生成 UUID，多轮记忆的键）
      * @param message   用户消息
      * @author zhanjh
      * @since 0.0.1
      */
-    public record ChatRequest(@NotBlank String sessionId, @NotBlank String message) {
+    public record ChatRequest(@NotBlank @Size(max = 64) String sessionId,
+                              @NotBlank @Size(max = 2000) String message) {
     }
 
     /**
@@ -114,7 +123,7 @@ public class ChatController {
         try {
             AgentOrchestrator.Orchestration orchestration = orchestrator.handle(ctx);
             StringBuilder collected = new StringBuilder();
-            orchestration.tokens().subscribe(
+            Disposable subscription = orchestration.tokens().subscribe(
                     token -> {
                         try {
                             collected.append(token);
@@ -133,6 +142,18 @@ public class ChatController {
                         history.addAssistantTurn(request.sessionId(), collected.toString());
                         completeWithMeta(emitter, orchestration.metadata().get());
                     });
+            // 生命周期绑定（审查加固）：客户端断开/超时/流完成任一事件都取消 reactor 订阅，
+            // 否则断连后 LLM 流仍被拉取至自身 90s 超时（计费 + 资源悬挂）。
+            // 原子布尔守卫保证无论哪条路径先到，dispose 只执行一次。
+            AtomicBoolean finished = new AtomicBoolean(false);
+            Runnable release = () -> {
+                if (finished.compareAndSet(false, true)) {
+                    subscription.dispose();
+                }
+            };
+            emitter.onTimeout(release);
+            emitter.onError(e -> release.run());
+            emitter.onCompletion(release);
         } catch (Exception e) {
             // 编排同步阶段异常（检索/校验失败等）：降级为错误提示事件
             log.warn("[hercules-agent] chat orchestration failed (session={}): {}", request.sessionId(), e.getMessage());
