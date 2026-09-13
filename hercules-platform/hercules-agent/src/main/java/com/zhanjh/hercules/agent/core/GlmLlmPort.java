@@ -12,8 +12,9 @@ import java.time.Duration;
 import java.util.stream.Collectors;
 
 /**
- * LLM 端口的 GLM 实现（阶段 D）：封装 Spring AI {@link ChatClient}，
- * 经 OpenAI 兼容协议调用火山方舟 ark.cn-beijing.volces.com /api/v3/chat/completions（glm-5-3-flash，便宜档）。
+ * LLM 端口的火山方舟实现（阶段 D）：封装 Spring AI {@link ChatClient}，
+ * 经 OpenAI 兼容协议调用火山方舟编程网关 ark.cn-beijing.volces.com /api/coding/v3/chat/completions
+ * （doubao-seed-2.0-lite，编程模型便宜档）。
  *
  * <p>模型名/温度/max-tokens 由 spring.ai.openai.chat.options 配置承载（Spring AI 官方键），
  * 本类不重复配置。超时统一在 reactor 链上以 {@code timeout()} 施加（阻塞调用 = 流式聚合 + block），

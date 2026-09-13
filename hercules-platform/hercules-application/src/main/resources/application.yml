@@ -30,7 +30,7 @@ mybatis-plus:
     map-underscore-to-camel-case: true
     default-statement-timeout: 3  # 所有 SQL 默认语句超时（秒），防慢查询占住连接与线程
 
-# ===== 阶段 D：Spring AI（火山方舟 OpenAI 兼容接入）=====
+# ===== 阶段 D：Spring AI（火山方舟编程网关 OpenAI 兼容接入）=====
 # api-key 经 application-local.yml / ARK_API_KEY 环境变量提供，勿提交
 spring.ai:
   # 阶段 E：关闭 OpenAI embedding 自动装配——RAG 向量化用本地 ONNX（hercules-rag），
@@ -38,16 +38,17 @@ spring.ai:
   model:
     embedding: none
   openai:
-    # 火山方舟（ark.cn-beijing.volces.com，OpenAI 兼容）：Key 为 ark- 前缀（deploy/.env ARK_API_KEY）
-    base-url: https://ark.cn-beijing.volces.com/api/v3
+    # 火山方舟编程网关（ark.cn-beijing.volces.com/api/coding/v3，OpenAI 兼容）：
+    # Key 为 ark- 前缀（deploy/.env ARK_API_KEY）；doubao-seed-2.0-lite 为编程模型便宜档（用户已开通）
+    base-url: https://ark.cn-beijing.volces.com/api/coding/v3
     chat:
       completions-path: /chat/completions
       options:
-        # 便宜档：glm-5-3-flash（智谱 GLM 5.3 Flash，火山方舟上架，原 GLM 系行为迁移最平滑；
+        # doubao-seed-2.0-lite（豆包 Seed 2.0 Lite，编程模型便宜档，综合使用成本低；
         # 测试环境另有 hercules.agent.usage-budget-chars 累计输出额度兜底，见 agent 配置节）
-        model: glm-5-3-flash-260828
+        model: doubao-seed-2.0-lite
         temperature: 0.7
-        # 单次输出上限（防单次爆量计费）：flash 系正文与推理预算分离，1024 足够推荐/对话正文
+        # 单次输出上限（防单次爆量计费）：1024 足够推荐/对话正文
         max-tokens: 1024
 
 management:
@@ -73,7 +74,7 @@ hercules:
       topic: hercules-binlog-topic
       consumer-group: hercules-cache-sync
   agent:                 # 阶段 D：多智能体编排参数
-    model: glm-5-3-flash-260828  # 对话/推荐/意图兜底使用的模型（与 spring.ai.openai 同源，火山方舟便宜档）
+    model: doubao-seed-2.0-lite  # 对话/推荐/意图兜底使用的模型（与 spring.ai.openai 同源，火山方舟编程便宜档）
     enabled: true        # 总开关（false 时 chat 端点返回固定降级提示）
     history-limit: 20    # 内存会话历史上限（轮）
     max-sessions: 500    # 内存会话数上限，达到上限淘汰最旧会话（历史/待确认/归属一并清除）

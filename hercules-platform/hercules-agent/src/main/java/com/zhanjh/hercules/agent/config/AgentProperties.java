@@ -27,7 +27,7 @@ public class AgentProperties {
     private int maxSessions = 500;
 
     /** 模型名（hercules.agent.model）：与 spring.ai.openai.chat.options.model 保持一致，用于 trace 记录与文档口径。 */
-    private String model = "glm-5-3-flash-260828";
+    private String model = "doubao-seed-2.0-lite";
 
     /**
      * LLM 累计输出额度（字符数，hercules.agent.usage-budget-chars）：进程内累计所有 LLM 调用输出字符，
