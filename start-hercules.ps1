@@ -8,7 +8,9 @@
 $ErrorActionPreference = 'Stop'
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $platform  = Join-Path $scriptDir 'hercules-platform'
-$jarPath   = Join-Path $platform 'hercules-application\target\hercules-application-0.1.0-SNAPSHOT.jar'
+# 动态定位最新构建产物（版本号随 pom 漂移：写死版本会跑到旧 jar，且清空 target 后必然失败）
+$jarPath   = Get-ChildItem (Join-Path $platform 'hercules-application\target\hercules-application-*.jar') `
+    -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
 $base      = 'http://127.0.0.1:8080'
 
 function Write-Step([string]$msg) { Write-Host "==> $msg" -ForegroundColor Cyan }

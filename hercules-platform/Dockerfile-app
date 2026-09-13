@@ -3,7 +3,8 @@
 ARG BASE_IMAGE=eclipse-temurin:21-jre
 FROM ${BASE_IMAGE}
 WORKDIR /app
-COPY hercules-application/target/hercules-application-0.2.0-SNAPSHOT.jar /app/app.jar
+# 通配符匹配唯一 jar（版本号不再写死：构建产物随 pom 版本变化，写死版本会因漂移导致 COPY 失败）
+COPY hercules-application/target/hercules-application-*.jar /app/app.jar
 # 阶段 E：RAG 本地 ONNX embedding 模型（tokenizer.json + model.onnx，见 hercules-rag/models/README.md；
 # 缺失时 RagRuntime 降级 UNAVAILABLE，对话链路不受影响）
 COPY hercules-rag/models /app/models

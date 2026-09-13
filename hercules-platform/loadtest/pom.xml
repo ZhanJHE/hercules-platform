@@ -11,11 +11,19 @@
 
 	<properties>
 		<maven.deploy.skip>true</maven.deploy.skip>
-		<!-- 压测参数默认值（CLI 用 -Dthreads=300 -Dduration=300 覆盖，经 propertiesUser 透传为 JMeter -J 属性） -->
+		<!-- 压测参数默认值（CLI 用 -Dthreads=300 -Dduration=300 覆盖，经 propertiesUser 透传为 JMeter -J 属性）
+		     注意：裸 mvn jmeter:jmeter 不注入 tokenCsv 会全部 401——唯一推荐入口是 run-loadtest.ps1
+		     （登录账号池生成 tokenCsv 并注入完整参数）。offFrom/offTo 也仅由 ps1 提供。 -->
 		<threads>100</threads>
 		<rampup>30</rampup>
 		<duration>300</duration>
 		<jmeter.testfile>hercules-loadtest.jmx</jmeter.testfile>
+		<!-- 裸 mvn 路径的兜底默认值（真实区间/账号池只由 run-loadtest.ps1 注入，缺省时以 0 触发明显失败而非静默错数据） -->
+		<idFrom>0</idFrom>
+		<idTo>0</idTo>
+		<offFrom>0</offFrom>
+		<offTo>0</offTo>
+		<tokenCsv></tokenCsv>
 	</properties>
 
 	<build>
@@ -72,6 +80,26 @@
 						<property>
 							<name>duration</name>
 							<value>${duration}</value>
+						</property>
+						<property>
+							<name>idFrom</name>
+							<value>${idFrom}</value>
+						</property>
+						<property>
+							<name>idTo</name>
+							<value>${idTo}</value>
+						</property>
+						<property>
+							<name>offFrom</name>
+							<value>${offFrom}</value>
+						</property>
+						<property>
+							<name>offTo</name>
+							<value>${offTo}</value>
+						</property>
+						<property>
+							<name>tokenCsv</name>
+							<value>${tokenCsv}</value>
 						</property>
 					</propertiesUser>
 				</configuration>
