@@ -27,7 +27,14 @@ public class AgentProperties {
     private int maxSessions = 500;
 
     /** 模型名（hercules.agent.model）：与 spring.ai.openai.chat.options.model 保持一致，用于 trace 记录与文档口径。 */
-    private String model = "glm-4.5-air";
+    private String model = "glm-5-3-flash-260828";
+
+    /**
+     * LLM 累计输出额度（字符数，hercules.agent.usage-budget-chars）：进程内累计所有 LLM 调用输出字符，
+     * 达到上限后不再触达 API（返回固定降级提示），防止测试环境失控计费。0 表示不限。
+     * 说明：中文约 1 字符 ≈ 1 token，字符数作为 token 量的保守下界估计。
+     */
+    private long usageBudgetChars = 2_000_000;
 
     /**
      * 读取对话总开关。
@@ -133,5 +140,27 @@ public class AgentProperties {
             throw new IllegalArgumentException("hercules.agent.model 不允许为空白");
         }
         this.model = model;
+    }
+
+    /**
+     * 读取 LLM 累计输出额度（字符数）。
+     *
+     * @return 字符数；0 表示不限
+     */
+    public long getUsageBudgetChars() {
+        return usageBudgetChars;
+    }
+
+    /**
+     * 覆盖 LLM 累计输出额度。
+     *
+     * @param usageBudgetChars 字符数，必须 >= 0（0 表示不限）
+     * @throws IllegalArgumentException 负数时抛出
+     */
+    public void setUsageBudgetChars(long usageBudgetChars) {
+        if (usageBudgetChars < 0) {
+            throw new IllegalArgumentException("hercules.agent.usage-budget-chars 必须 >= 0（0 表示不限），实际值: " + usageBudgetChars);
+        }
+        this.usageBudgetChars = usageBudgetChars;
     }
 }

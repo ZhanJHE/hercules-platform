@@ -30,22 +30,25 @@ mybatis-plus:
     map-underscore-to-camel-case: true
     default-statement-timeout: 3  # 所有 SQL 默认语句超时（秒），防慢查询占住连接与线程
 
-# ===== 阶段 D：Spring AI（GLM OpenAI 兼容接入）=====
-# api-key 经 application-local.yml / GLM_API_KEY 环境变量提供，勿提交
+# ===== 阶段 D：Spring AI（火山方舟 OpenAI 兼容接入）=====
+# api-key 经 application-local.yml / ARK_API_KEY 环境变量提供，勿提交
 spring.ai:
   # 阶段 E：关闭 OpenAI embedding 自动装配——RAG 向量化用本地 ONNX（hercules-rag），
   # 避免产生第二个 EmbeddingModel Bean；chat 用 ChatModel，不受影响
   model:
     embedding: none
   openai:
-    base-url: https://open.bigmodel.cn/api/paas
+    # 火山方舟（ark.cn-beijing.volces.com，OpenAI 兼容）：Key 为 ark- 前缀（deploy/.env ARK_API_KEY）
+    base-url: https://ark.cn-beijing.volces.com/api/v3
     chat:
-      completions-path: /v4/chat/completions
+      completions-path: /chat/completions
       options:
-        model: glm-4.5-air
+        # 便宜档：glm-5-3-flash（智谱 GLM 5.3 Flash，火山方舟上架，原 GLM 系行为迁移最平滑；
+        # 测试环境另有 hercules.agent.usage-budget-chars 累计输出额度兜底，见 agent 配置节）
+        model: glm-5-3-flash-260828
         temperature: 0.7
-        # 思考型模型：thinking 与正文共享 token 预算，需留足正文余量（实测 1024 会被思考吃满致正文为空）
-        max-tokens: 4096
+        # 单次输出上限（防单次爆量计费）：flash 系正文与推理预算分离，1024 足够推荐/对话正文
+        max-tokens: 1024
 
 management:
   endpoints:
@@ -70,12 +73,15 @@ hercules:
       topic: hercules-binlog-topic
       consumer-group: hercules-cache-sync
   agent:                 # 阶段 D：多智能体编排参数
-    model: glm-4.5-air   # 对话/推荐/意图兜底使用的模型（与 spring.ai.openai 同源）
+    model: glm-5-3-flash-260828  # 对话/推荐/意图兜底使用的模型（与 spring.ai.openai 同源，火山方舟便宜档）
     enabled: true        # 总开关（false 时 chat 端点返回固定降级提示）
     history-limit: 20    # 内存会话历史上限（轮）
     max-sessions: 500    # 内存会话数上限，达到上限淘汰最旧会话（历史/待确认/归属一并清除）
-    # LLM 超时：glm-4.5-air 为思考型模型，首包 18~32s 波动（实测），过短会误杀正常生成
+    # LLM 超时：flash 系为思考型模型，首包波动大（实测 18~32s），过短会误杀正常生成
     timeout-seconds: 90
+    # 测试环境防失控计费：进程内累计 LLM 输出字符（中文约 1 字符 ≈ 1 token），超限后对话返回
+    # 固定降级提示、不再触达 API；0 表示不限（生产可置 0）。重启进程即清零重新累计
+    usage-budget-chars: 2000000
   rag:                   # 阶段 E：RAG 向量增强检索（FR-MA-03 依赖）
     # 默认关闭：本机直装模式是普通 Redis（无 RediSearch），RAG 仅容器形态（redis-stack）开启；
     # 容器部署经环境变量 HERCULES_RAG_ENABLED=true 覆盖

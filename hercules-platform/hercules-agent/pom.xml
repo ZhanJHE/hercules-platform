@@ -17,7 +17,7 @@
 			<groupId>com.zhanjh</groupId>
 			<artifactId>hercules-common</artifactId>
 		</dependency>
-		<!-- Spring AI：OpenAI 兼容接入（GLM open.bigmodel.cn /api/paas/v4） -->
+		<!-- Spring AI：OpenAI 兼容接入（火山方舟 ark.cn-beijing.volces.com /api/v3） -->
 		<dependency>
 			<groupId>org.springframework.ai</groupId>
 			<artifactId>spring-ai-starter-model-openai</artifactId>

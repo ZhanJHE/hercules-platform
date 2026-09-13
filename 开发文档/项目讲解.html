@@ -238,7 +238,7 @@
 
   <h3>技术栈</h3>
   <div class="card">
-    <p>Java 21 · Spring Boot 3.5 · MyBatis-Plus · Caffeine + Redis · MySQL 8 · Vue 3 · Spring AI（智谱 GLM）· Docker Compose（十容器）</p>
+    <p>Java 21 · Spring Boot 3.5 · MyBatis-Plus · Caffeine + Redis · MySQL 8 · Vue 3 · Spring AI（火山方舟 LLM）· Docker Compose（十容器）</p>
   </div>
 
   <h3>现状</h3>
@@ -299,7 +299,7 @@
     <h4>第二层　应用</h4>
     <div class="grid">
       <div class="node"><b>hercules-application :8080</b><span>所有对外的接口、安全配置、对话入口</span></div>
-      <div class="node"><b>hercules-agent</b><span>四个智能体，需要时会调智谱大模型</span></div>
+      <div class="node"><b>hercules-agent</b><span>四个智能体，需要时会调火山方舟大模型</span></div>
     </div>
   </div>
   <div class="arrow">↓</div>
@@ -636,7 +636,7 @@
   <table>
     <thead><tr><th>创新点</th><th>原计划</th><th>实际做的</th></tr></thead>
     <tbody>
-      <tr><td>多智能体协作</td><td>Spring AI Alibaba</td><td>Spring AI 1.0.6 接智谱 GLM；四个智能体由编排器按顺序调用，不是互相协作</td></tr>
+      <tr><td>多智能体协作</td><td>Spring AI Alibaba</td><td>Spring AI 1.0.6 接火山方舟 LLM（glm-5-3-flash 便宜档）；四个智能体由编排器按顺序调用，不是互相协作</td></tr>
       <tr><td>向量时钟冲突消解</td><td>向量时钟解决并发写覆盖</td><td>按计划做了</td></tr>
       <tr><td>eBPF 零侵扰可观测</td><td>eBPF 采集</td><td>没做，用 Micrometer 手工埋点</td></tr>
     </tbody>
@@ -876,7 +876,7 @@
   </div>
 
   <div class="note warn">
-    敏感配置都走忽略文件：<code>deploy/.env</code> 提供 <code>GLM_API_KEY</code> 和 <code>HERCULES_AUTH_SECRET</code>，<code>application-local.yml</code> 提供本机凭据，都不入库。
+    敏感配置都走忽略文件：<code>deploy/.env</code> 提供 <code>ARK_API_KEY</code> 和 <code>HERCULES_AUTH_SECRET</code>，<code>application-local.yml</code> 提供本机凭据，都不入库。
   </div>
 
   <p class="doclink">完整内容：<a href="环境配置与部署.md">环境配置与部署.md</a></p>

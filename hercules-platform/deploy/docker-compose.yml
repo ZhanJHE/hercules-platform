@@ -57,8 +57,8 @@ services:
       # ===== 阶段 B：真实 Binlog 同步链 =====
       HERCULES_SYNC_TRANSPORT: canal-mq                        # 事务内不再发布版本事件，由 binlog 链路触发刷缓存
       HERCULES_SYNC_ROCKETMQ_NAME_SERVER: rocketmq-namesrv:9876
-      # ===== 阶段 D：GLM 多智能体（Key 经 deploy/.env 注入，勿提交）=====
-      SPRING_AI_OPENAI_API_KEY: ${GLM_API_KEY:?GLM_API_KEY missing (deploy/.env)}
+      # ===== 阶段 D：多智能体（火山方舟 OpenAI 兼容，Key 经 deploy/.env 注入，勿提交）=====
+      SPRING_AI_OPENAI_API_KEY: ${ARK_API_KEY:?ARK_API_KEY missing (deploy/.env)}
       # ===== 阶段 E：RAG 向量检索（Redis Stack + 本地 ONNX embedding，模型经 Dockerfile COPY 到 /app/models）=====
       HERCULES_RAG_ENABLED: "true"
       HERCULES_RAG_INDEX_ON_STARTUP: "true"

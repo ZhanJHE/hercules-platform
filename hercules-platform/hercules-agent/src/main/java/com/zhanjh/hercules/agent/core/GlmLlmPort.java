@@ -13,11 +13,14 @@ import java.util.stream.Collectors;
 
 /**
  * LLM 端口的 GLM 实现（阶段 D）：封装 Spring AI {@link ChatClient}，
- * 经 OpenAI 兼容协议调用智谱 open.bigmodel.cn /api/paas/v4/chat/completions（glm-4.5-air）。
+ * 经 OpenAI 兼容协议调用火山方舟 ark.cn-beijing.volces.com /api/v3/chat/completions（glm-5-3-flash，便宜档）。
  *
  * <p>模型名/温度/max-tokens 由 spring.ai.openai.chat.options 配置承载（Spring AI 官方键），
  * 本类不重复配置。超时统一在 reactor 链上以 {@code timeout()} 施加（阻塞调用 = 流式聚合 + block），
  * 避免分别配置 RestClient/ WebClient 超时的双份维护。
+ *
+ * <p>计费闸门：注入 {@link LlmUsageBudget}，调用前检查累计输出额度（测试环境防失控计费），
+ * 超限后不触达 API、返回固定降级提示。
  *
  * <p>装配：{@code hercules.agent.enabled=true}（默认）时由组件扫描注册；
  * 测试环境由 TestStubsConfig 以 {@link StubLlmPort} @Primary 压过本类。
@@ -34,15 +37,22 @@ public class GlmLlmPort implements LlmPort {
     /** 日志记录器（流式调用关键节点观测：订阅/首片/分片数/完成/错误）。 */
     private static final Logger log = LoggerFactory.getLogger(GlmLlmPort.class);
 
+    /** 额度用尽时的固定降级提示（与 agent 关闭降级风格一致，不触达 API）。 */
+    static final String BUDGET_EXHAUSTED_TEXT = "对话服务暂时不可用（测试额度已用尽），请稍后再试。";
+
     /** Spring AI 聊天客户端（模型参数经 yml 的 options 注入）。 */
     private final ChatClient chatClient;
 
     /** 编排配置（超时秒数）。 */
     private final AgentProperties props;
 
-    public GlmLlmPort(ChatClient.Builder chatClientBuilder, AgentProperties props) {
+    /** LLM 累计输出额度闸门（0=不限；超限后降级）。 */
+    private final LlmUsageBudget budget;
+
+    public GlmLlmPort(ChatClient.Builder chatClientBuilder, AgentProperties props, LlmUsageBudget budget) {
         this.chatClient = chatClientBuilder.build();
         this.props = props;
+        this.budget = budget;
     }
 
     /**
@@ -71,6 +81,10 @@ public class GlmLlmPort implements LlmPort {
      */
     @Override
     public Flux<String> stream(String systemPrompt, String userPrompt) {
+        // 计费闸门：额度用尽则不触达 API，返回固定降级提示（测试环境防失控计费）
+        if (budget.exhausted()) {
+            return Flux.just(BUDGET_EXHAUSTED_TEXT);
+        }
         long start = System.currentTimeMillis();
         return chatClient.prompt()
                 .system(systemPrompt)
@@ -80,14 +94,15 @@ public class GlmLlmPort implements LlmPort {
                 .timeout(Duration.ofSeconds(props.getTimeoutSeconds()))
                 .doOnSubscribe(s -> log.info("[hercules-agent] llm stream subscribed"))
                 .doOnNext(t -> {
+                    budget.record(t.length());
                     if (chunks.incrementAndGet() == 1) {
                         log.info("[hercules-agent] llm first chunk after {}ms", System.currentTimeMillis() - start);
                     }
                 })
                 .doOnError(e -> log.error("[hercules-agent] llm stream error after {}ms: {}",
                         System.currentTimeMillis() - start, e.toString()))
-                .doOnComplete(() -> log.info("[hercules-agent] llm stream complete: {} chunks, {}ms",
-                        chunks.getAndSet(0), System.currentTimeMillis() - start));
+                .doOnComplete(() -> log.info("[hercules-agent] llm stream complete: {} chunks, {}ms, 累计输出 {} 字符",
+                        chunks.getAndSet(0), System.currentTimeMillis() - start, budget.getConsumed()));
     }
 
     /** 分片计数器（单流内的观测计数，流完成时归零；观测用途，非精确并发语义）。 */
