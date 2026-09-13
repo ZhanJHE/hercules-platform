@@ -5,7 +5,7 @@
 	<parent>
 		<groupId>com.zhanjh</groupId>
 		<artifactId>hercules-platform</artifactId>
-		<version>0.1.0-SNAPSHOT</version>
+		<version>0.2.0-SNAPSHOT</version>
 	</parent>
 	<artifactId>hercules-application</artifactId>
 	<name>hercules-application</name>
@@ -30,7 +30,12 @@
 			<groupId>com.zhanjh</groupId>
 			<artifactId>hercules-agent</artifactId>
 		</dependency>
-		<!-- 阶段 C/E/F 填充后依次加入：inspector / rag / observability / admin -->
+		<!-- 阶段 E：RAG 向量检索（RagPortAdapter 适配 + DebugController 状态/重建端点） -->
+		<dependency>
+			<groupId>com.zhanjh</groupId>
+			<artifactId>hercules-rag</artifactId>
+		</dependency>
+		<!-- 阶段 C/E/F 填充后依次加入：inspector / observability / admin -->
 
 		<!-- Spring Boot Web 栈 -->
 		<dependency>

@@ -248,18 +248,18 @@
       <tr><td>多级缓存 + 向量时钟冲突消解</td><td class="status-done">已完成</td></tr>
       <tr><td>Canal 监听 Binlog 同步缓存</td><td class="status-done">已完成</td></tr>
       <tr><td>双 Token 认证、独立网关</td><td class="status-done">已完成</td></tr>
-      <tr><td>多智能体对话（推荐/排课/选课）</td><td class="status-part">基本完成；推荐理由的非结构化数据依据没做</td></tr>
+      <tr><td>多智能体对话（推荐/排课/选课）</td><td class="status-done">已完成</td></tr>
       <tr><td>学期模型（目录/班次拆分，按学期选课，每学期 25 学分上限）</td><td class="status-done">已完成（2026-09-12）</td></tr>
       <tr><td>2000 学生测试库生成器 + 启动导入</td><td class="status-done">已完成（2026-09-12，约 11.7 万选课行）</td></tr>
-      <tr><td>Redis 换 redis-stack 镜像（RAG 向量检索前置）</td><td class="status-done">已完成（镜像已换，RAG 代码未做）</td></tr>
+      <tr><td>RAG 向量增强检索（课程大纲 → 本地 ONNX 向量化 → Redis Stack 检索 → 拼进推荐理由）</td><td class="status-done">已完成（2026-09-13，FR-MA-03 落地）</td></tr>
       <tr><td>Vue3 前端（学生端 + 管理端）</td><td class="status-done">已完成</td></tr>
       <tr><td>容器部署、压测</td><td class="status-part">部署完成；压测数据口径已失效，需要重测</td></tr>
-      <tr><td>巡检引擎、RAG、eBPF 采集、分布式追踪、一致性健康度</td><td class="status-none">没做</td></tr>
+      <tr><td>巡检引擎、eBPF 采集、分布式追踪、一致性健康度</td><td class="status-none">没做</td></tr>
     </tbody>
   </table>
 
   <h3>测试</h3>
-  <p>后端 115 个用例、前端 17 个用例，全部通过（<code>mvn test</code>、<code>npm test</code>），不依赖本机中间件和网络。</p>
+  <p>后端 133 个用例、前端 17 个用例，全部通过（<code>mvn test</code>、<code>npm test</code>），不依赖本机中间件和网络。</p>
 
   <h3>文档索引</h3>
   <table>
@@ -271,7 +271,7 @@
       <tr><td><a href="包结构说明.md">包结构说明.md</a></td><td>每个包和类干什么，缓存键有哪些，页面和路由怎么分</td></tr>
       <tr><td><a href="设计说明.md">设计说明.md</a></td><td>认证、日志、前端的设计取舍，以及和原设计不一致的地方</td></tr>
       <tr><td><a href="环境配置与部署.md">环境配置与部署.md</a></td><td>本机和容器怎么装、怎么起、出错了怎么办</td></tr>
-      <tr><td><a href="测试报告-2026-09-12.md">测试报告-2026-09-12.md</a></td><td>跑了哪些测试、结果是多少</td></tr>
+      <tr><td><a href="测试报告-2026-09-13.md">测试报告-2026-09-13.md</a></td><td>跑了哪些测试、结果是多少</td></tr>
       <tr><td><a href="工作日志.md">工作日志.md</a></td><td>哪天做了什么、踩了哪些坑</td></tr>
       <tr><td><a href="历史基线归档.md">历史基线归档.md</a></td><td>开工时写的规划和需求（只读）</td></tr>
       <tr><td><a href="../Agent.md">Agent.md（仓库根目录）</a></td><td>Agent 操作项目必须遵守的规范</td></tr>
@@ -316,8 +316,7 @@
     <h4>第四层　存储</h4>
     <div class="grid">
       <div class="node"><b>MySQL 8</b><span>业务数据，开着 Row 格式的 Binlog</span></div>
-      <div class="node"><b>Redis</b><span>二级缓存，以及令牌的白名单和黑名单</span></div>
-      <div class="node off"><b>Milvus + Neo4j</b><span>做 RAG 检索用</span></div>
+      <div class="node"><b>Redis（Redis Stack）</b><span>二级缓存，令牌黑白名单，RediSearch 向量索引（RAG）</span></div>
     </div>
   </div>
 
@@ -342,7 +341,7 @@
       <tr><td><code>hercules-gateway</code></td><td>独立进程的网关，只有验签和透传几个类</td><td>已完成</td></tr>
       <tr><td><code>hercules-application</code></td><td>唯一能启动的模块：接口、安全、对话、种子数据</td><td>已完成</td></tr>
       <tr><td><code>hercules-inspector</code></td><td>巡检与自愈</td><td>空模块</td></tr>
-      <tr><td><code>hercules-rag</code></td><td>检索课程大纲、评价这类文字资料</td><td>空模块</td></tr>
+      <tr><td><code>hercules-rag</code></td><td>课程大纲检索：切块（TextChunker）、本地 ONNX 向量化（bge-small-zh）、Redis Stack 向量索引与检索、RagRuntime 状态机</td><td>已完成（2026-09-13）</td></tr>
       <tr><td><code>hercules-observability</code></td><td>可观测性聚合</td><td>空模块</td></tr>
       <tr><td><code>hercules-admin</code></td><td>管控台后端</td><td>空模块</td></tr>
       <tr><td><code>hercules-ui</code></td><td>Vue 3 前端</td><td>已完成</td></tr>
@@ -559,8 +558,8 @@
         <td>没有这个指标，监控大盘上看不到「缓存和数据库现在有多一致」。</td>
       </tr>
       <tr>
-        <td><b>RAG 检索</b>（<code>hercules-rag</code> 是空模块）</td>
-        <td>推荐理由只能基于课程名、学分、老师、上课时间这些结构化字段，用不上课程大纲、评价这类文字资料。</td>
+        <td><b>评价数据的 RAG 语料</b></td>
+        <td>RAG 已接课程大纲（2026-09-13），但「评价」这类文字资料仍未采集；另有 Neo4j 图检索、Milvus 备选未采用（见路线图 §八）。</td>
       </tr>
       <tr>
         <td><b>压测结论要重测</b></td>
@@ -590,7 +589,7 @@
     <tbody>
       <tr><td>FR-MA-01</td><td>自然语言对话界面</td><td class="status-done">已完成</td><td></td></tr>
       <tr><td>FR-MA-02</td><td>识别意图，分发给对应智能体</td><td class="status-done">已完成</td><td>先用关键词规则判断，判断不出来才调大模型</td></tr>
-      <tr><td>FR-MA-03</td><td>推荐理由基于非结构化数据</td><td class="status-part">部分完成</td><td>推荐理由由大模型生成，但喂给它的只有结构化字段；课程大纲、评价没有采集也没有检索（RAG 没做）</td></tr>
+      <tr><td>FR-MA-03</td><td>推荐理由基于非结构化数据</td><td class="status-done">已完成（2026-09-13）</td><td>结构化字段 + RAG 检索的大纲片段（hercules-rag：syllabus_text 切块向量化 → Redis Stack 检索 → 拼进提示词）；「评价」类语料仍未采集</td></tr>
       <tr><td>FR-MA-04</td><td>检测时间冲突与先修课约束</td><td class="status-done">已完成</td><td>纯规则计算，不调大模型</td></tr>
       <tr><td>FR-MA-05</td><td>用户确认后调用选课接口</td><td class="status-done">已完成</td><td>只有学生角色能执行</td></tr>
       <tr><td>FR-MA-06</td><td>记录每次协作的完整调用链</td><td class="status-part">部分完成</td><td>推荐、排课、执行写 t_agent_trace；意图路由不写。耗时 2026-09-11 改成真实测量</td></tr>
@@ -643,13 +642,13 @@
     </tbody>
   </table>
 
-  <h3>下一步建议（首要目标：RAG 向量增强检索）</h3>
+  <h3>下一步建议</h3>
   <ol>
-    <li><b>RAG 向量增强检索（首要）</b>：Redis Stack 向量检索 + 智谱 embedding-3，经 Spring AI VectorStore 抽象接入（redis-stack 镜像 2026-09-12 已换，零新增中间件）；范围只做切块 + 向量化 + 检索 + 上下文拼接，Neo4j 不做。前置一（大纲文本）已具备：测试数据生成器为 150 门课生成 300~500 字 syllabus_text；前置二（embedding 需新 GLM key）待办。备选：Milvus（贴合原计划，但单机资源占用大）、嵌入式向量库（零容器，论文口径弱）。</li>
-    <li>重新做一次压测（必做）。旧口径已失效；写路径应改用 st001~st060 多账号，否则选课唯一键下大量 409，压不到防超选和并发冲突。</li>
+    <li><b>重新做一次压测</b>（必做）。旧口径已失效；写路径应改用 st001~st060 多账号，否则选课唯一键下大量 409，压不到防超选和并发冲突。</li>
     <li>补巡检引擎（FR-HC-04/05），给已知问题兜底。</li>
     <li>补可观测性（FR-OB-02/04），一致性健康度评分最便宜。</li>
     <li>给 eBPF 一个结论（FR-OB-01）：要么在 WSL2 跑起 Beyla，要么承认没做、改掉创新点摘要。</li>
+    <li>（RAG 向量增强检索 2026-09-13 已完成——本地 ONNX bge-small-zh + Redis Stack，见《工作日志》当日条目；评价语料与 Neo4j 图检索仍未做。）</li>
   </ol>
 
   <p class="doclink">完整内容：<a href="路线图.md">路线图.md</a></p>
@@ -672,7 +671,8 @@
       <tr><td><code>hercules-agent</code></td><td>路由/推荐/排课/执行四个智能体、编排器、port 接口、trace 落库</td><td>已完成</td></tr>
       <tr><td><code>hercules-gateway</code></td><td>独立进程：JWT 验签、剥伪造头、注入透传头、traceId</td><td>已完成</td></tr>
       <tr><td><code>hercules-application</code></td><td>唯一可启动模块：Controller、Service、安全、对话入口、种子数据</td><td>已完成</td></tr>
-      <tr><td><code>hercules-inspector / rag / observability / admin</code></td><td>巡检、RAG、可观测、管控台</td><td>空模块</td></tr>
+      <tr><td><code>hercules-inspector / observability / admin</code></td><td>巡检、可观测、管控台</td><td>空模块</td></tr>
+      <tr><td><code>hercules-rag</code></td><td>课程大纲切块 → 本地 ONNX 向量化 → Redis Stack 索引/检索 → RagRuntime 状态机</td><td>已完成（2026-09-13）</td></tr>
       <tr><td><code>hercules-ui</code></td><td>Vue 3 前端（npm 工程）</td><td>已完成</td></tr>
     </tbody>
   </table>
@@ -742,6 +742,7 @@
       <tr><td>阶段 D 后</td><td>79 → 96</td><td>智能体 13 例 + 应用 +4</td></tr>
       <tr><td>修复轮后</td><td>96 → 108 → 113</td><td>安全与缺陷修复轮、试运行回归修正</td></tr>
       <tr><td>学期模型后（2026-09-12）</td><td>113 → 115</td><td>新增 OfferingRowMapper 4 例、学期化 SchedulingAgent 用例；CacheKeys/转换器/调试/编排器用例随语义更新（删 CourseRowMapper 1 例）</td></tr>
+      <tr><td>阶段 E RAG 后（2026-09-13）</td><td>115 → 133</td><td>新增 hercules-rag 16 例（切块/配置/检索/索引）、DebugController RAG 端点 2 例；版本 0.1.0 → 0.2.0</td></tr>
     </tbody>
   </table>
   <p>前端 Vitest 17 例全绿。测试不依赖外部中间件（H2 内存库 + 内存桩）和网络（调大模型处注入 StubLlmPort）。</p>
@@ -773,7 +774,7 @@
     <li>GLM 无效 Key：1s 降级为结构化候选列表，对话不断链。</li>
   </ul>
 
-  <p class="doclink">完整内容：<a href="测试报告-2026-09-12.md">测试报告-2026-09-12.md</a></p>
+  <p class="doclink">完整内容：<a href="测试报告-2026-09-13.md">测试报告-2026-09-13.md</a></p>
 </section>
 
 <!-- ================= 数据库设计 ================= -->
@@ -863,7 +864,7 @@
   <div class="card">
     <p>需要 JDK 21+、MySQL 8、Redis。先配好 <code>hercules-application/src/main/resources/application-local.yml</code>（本机数据库账号，模板见《环境配置与部署.md》§1.3）。</p>
     <p><code>.\mvnw.cmd test</code> 跑测试（H2 内存库，不依赖本机 MySQL/Redis）。<code>mvnw.cmd</code> 需要 PATH 里有 Windows PowerShell；没有就改用 <code>mvn -f pom.xml test</code>。</p>
-    <p style="margin-bottom:0">打包启动：<code>.\mvnw.cmd package -DskipTests</code>，再 <code>java -jar hercules-application\target\hercules-application-0.1.0-SNAPSHOT.jar</code>。启动成功标志：<code>GET http://127.0.0.1:8080/actuator/health</code> 返回 <code>UP</code>。也可以双击根目录 <code>start.bat</code>：打包、启动、查健康、开浏览器。</p>
+    <p style="margin-bottom:0">打包启动：<code>.\mvnw.cmd package -DskipTests</code>，再 <code>java -jar hercules-application\target\hercules-application-0.2.0-SNAPSHOT.jar</code>。启动成功标志：<code>GET http://127.0.0.1:8080/actuator/health</code> 返回 <code>UP</code>。也可以双击根目录 <code>start.bat</code>：打包、启动、查健康、开浏览器。</p>
   </div>
 
   <h3>容器（完整形态，十个容器）</h3>
@@ -932,7 +933,7 @@
   <ul>
     <li>eBPF 零侵扰可观测性（原第 3 创新点）没做，用的是 Micrometer 手工埋点。</li>
     <li>智能体用的是 Spring AI，不是原计划的 Spring AI Alibaba。</li>
-    <li>巡检引擎（FR-HC-04/05）和 RAG 都没做。</li>
+    <li>巡检引擎（FR-HC-04/05）没做；RAG 已做（2026-09-13），但原计划的 Milvus/Neo4j 形态未采用（改用 Redis Stack + 本地 ONNX，见《工作日志》）。</li>
     <li>12 周迭代计划里 Sprint 4、6、7 的内容没完成。</li>
   </ul>
 

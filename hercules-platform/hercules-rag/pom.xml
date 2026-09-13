@@ -5,9 +5,57 @@
 	<parent>
 		<groupId>com.zhanjh</groupId>
 		<artifactId>hercules-platform</artifactId>
-		<version>0.1.0-SNAPSHOT</version>
+		<version>0.2.0-SNAPSHOT</version>
 	</parent>
 	<artifactId>hercules-rag</artifactId>
 	<name>hercules-rag</name>
-	<description>RAG 检索增强模块：文本分块、向量化、Milvus/Neo4j 检索与重排（阶段 E 填充）</description>
+	<description>RAG 检索增强模块（阶段 E）：课程大纲差异化语料的文本切块、本地 ONNX 向量化、Redis Stack 向量检索</description>
+
+	<dependencies>
+		<!-- 课程实体与 Mapper（CourseMapper 读取 syllabus_text 语料） -->
+		<dependency>
+			<groupId>com.zhanjh</groupId>
+			<artifactId>hercules-common</artifactId>
+		</dependency>
+		<!-- Spring AI：向量库抽象（VectorStore/SearchRequest/Document）与 Redis 实现（RedisVectorStore，含 jedis 传递依赖） -->
+		<dependency>
+			<groupId>org.springframework.ai</groupId>
+			<artifactId>spring-ai-vector-store</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.ai</groupId>
+			<artifactId>spring-ai-redis-store</artifactId>
+		</dependency>
+		<!-- Spring AI：本地 ONNX embedding（TransformersEmbeddingModel，bge-small-zh，零外部调用） -->
+		<dependency>
+			<groupId>org.springframework.ai</groupId>
+			<artifactId>spring-ai-transformers</artifactId>
+		</dependency>
+		<!-- Redis 客户端与 Spring Boot Redis 属性（RedisProperties/StringRedisTemplate，索引标记与互斥锁用） -->
+		<!-- 钉 5.2.0：spring-ai-redis-store 1.0.6 编译/运行所依赖的版本；Boot 管理版本 6.0.0 的
+		     JedisClientConfig/JedisPooled API 不兼容（builder 迁移到 DefaultJedisClientConfig） -->
+		<dependency>
+			<groupId>redis.clients</groupId>
+			<artifactId>jedis</artifactId>
+			<version>5.2.0</version>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-redis</artifactId>
+		</dependency>
+		<!-- 监控指标（检索/命中/错误计数，经 /actuator/prometheus 暴露） -->
+		<dependency>
+			<groupId>io.micrometer</groupId>
+			<artifactId>micrometer-core</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
 </project>

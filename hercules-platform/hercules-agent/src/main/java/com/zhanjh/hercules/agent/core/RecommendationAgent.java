@@ -2,14 +2,18 @@ package com.zhanjh.hercules.agent.core;
 
 import com.zhanjh.hercules.agent.port.CourseQueryPort;
 import com.zhanjh.hercules.agent.port.EnrollmentPort;
+import com.zhanjh.hercules.agent.port.RagPort;
+import com.zhanjh.hercules.agent.port.SyllabusSnippet;
 import com.zhanjh.hercules.model.CourseView;
 import com.zhanjh.hercules.model.agent.AgentContext;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -34,6 +38,13 @@ public class RecommendationAgent {
     /** 学分偏好提取：如「3 学分」「3.5学分」。 */
     private static final Pattern CREDIT_PATTERN = Pattern.compile("([0-9]+(?:\\.[0-9])?)\\s*学分");
 
+    /** RAG 检索片段数上限（对话每次检索）。 */
+    private static final int RAG_TOP_K = 5;
+
+    /** 日志记录器（RAG 降级观测）。 */
+    private static final org.slf4j.Logger log =
+            org.slf4j.LoggerFactory.getLogger(RecommendationAgent.class);
+
     /** 推荐人设与输出格式约束（系统提示）。 */
     private static final String SYSTEM_PROMPT = """
             你是智慧校园选课平台的课程推荐助手。请基于给定的候选课程做推荐：
@@ -51,12 +62,17 @@ public class RecommendationAgent {
     /** 冲突校验（纯规则）。 */
     private final SchedulingAgent schedulingAgent;
 
+    /** RAG 检索端口（大纲语义检索；NoopRagPort 兜底时恒空，提示词与未接入一致）。 */
+    private final RagPort ragPort;
+
     public RecommendationAgent(CourseQueryPort courseQueryPort,
                                EnrollmentPort enrollmentPort,
-                               SchedulingAgent schedulingAgent) {
+                               SchedulingAgent schedulingAgent,
+                               RagPort ragPort) {
         this.courseQueryPort = courseQueryPort;
         this.enrollmentPort = enrollmentPort;
         this.schedulingAgent = schedulingAgent;
+        this.ragPort = ragPort;
     }
 
     /**
@@ -125,11 +141,15 @@ public class RecommendationAgent {
             recommendations.add(new Recommendation(candidate, !check.passed(), check.conflicts()));
         }
 
+        // 阶段 E：RAG 大纲语义检索 → 过滤到候选课程 → 拼进提示词（仅上下文增强，不扩候选）
+        List<SyllabusSnippet> snippets = retrieveSyllabusSnippets(message, recommendations);
+
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("intent", "RECOMMEND");
         data.put("keyword", keyword);
         data.put("creditFilter", creditFilter);
         data.put("candidateCount", recommendations.size());
+        data.put("ragHits", snippets.size());
         data.put("candidates", recommendations.stream()
                 .map(r -> Map.of(
                         "id", r.course().getId(),
@@ -145,17 +165,52 @@ public class RecommendationAgent {
                 : "推荐服务暂时不可用，以下是匹配的课程：\n" + renderCandidates(
                         recommendations.stream().filter(r -> !r.conflicted()).limit(5).toList());
 
-        return new Prepared(recommendations, SYSTEM_PROMPT, buildUserPrompt(ctx, recommendations), data, fallbackText);
+        return new Prepared(recommendations, SYSTEM_PROMPT, buildUserPrompt(ctx, recommendations, snippets),
+                data, fallbackText);
     }
 
     /**
-     * 构建用户侧提示词：学生已选摘要 + 候选明细（最多 8 条，无冲突优先）。
+     * 检索候选课程的大纲片段（RAG 语义检索）：仅保留属于候选课程的命中，
+     * 避免引入候选外课程干扰 LLM；RAG 不可用/异常时返回空。
      *
-     * @param ctx            对话上下文
+     * @param message        用户消息（检索查询）
+     * @param recommendations 候选推荐条目
+     * @return 过滤后的片段列表（可为空）
+     */
+    private List<SyllabusSnippet> retrieveSyllabusSnippets(String message, List<Recommendation> recommendations) {
+        if (recommendations.isEmpty()) {
+            return List.of();
+        }
+        try {
+            Set<Long> candidateCourseIds = new LinkedHashSet<>();
+            for (Recommendation r : recommendations) {
+                if (r.course().getCourseId() != null) {
+                    candidateCourseIds.add(r.course().getCourseId());
+                }
+            }
+            if (candidateCourseIds.isEmpty()) {
+                return List.of();
+            }
+            return ragPort.retrieve(message, RAG_TOP_K).stream()
+                    .filter(s -> s.courseId() != null && candidateCourseIds.contains(s.courseId()))
+                    .toList();
+        } catch (Exception e) {
+            log.warn("[hercules-agent] RAG 检索异常，按无大纲处理: {}", e.toString());
+            return List.of();
+        }
+    }
+
+    /**
+     * 构建用户侧提示词：学生已选摘要 + 候选明细（最多 8 条，无冲突优先）
+     * + RAG 检索到的课程大纲摘录（仅候选课程，作为推荐理由的非结构化依据）。
+     *
+     * @param ctx             对话上下文
      * @param recommendations 推荐条目
+     * @param snippets        RAG 大纲片段（可为空；空则不输出大纲节，提示词与未接入 RAG 一致）
      * @return 提示词文本
      */
-    private String buildUserPrompt(AgentContext ctx, List<Recommendation> recommendations) {
+    private String buildUserPrompt(AgentContext ctx, List<Recommendation> recommendations,
+                                   List<SyllabusSnippet> snippets) {
         StringBuilder sb = new StringBuilder();
         if (ctx.isStudent()) {
             sb.append("学生已选课程：");
@@ -180,6 +235,16 @@ public class RecommendationAgent {
                         .append("｜").append(nullSafe(r.course().getCredit())).append("学分")
                         .append(r.conflicted() ? "｜冲突：" + String.join("；", r.conflicts()) : "")
                         .append("\n"));
+        if (!snippets.isEmpty()) {
+            sb.append("\n以下为检索到的相关课程教学大纲摘录，请据此撰写推荐理由：\n");
+            // 一门课只输出一段（多块命中时取第一块），按候选顺序稳定输出
+            Map<Long, SyllabusSnippet> byCourse = new LinkedHashMap<>();
+            for (SyllabusSnippet s : snippets) {
+                byCourse.putIfAbsent(s.courseId(), s);
+            }
+            byCourse.values().forEach(s -> sb.append("- [").append(nullSafe(s.courseCode())).append("]《")
+                    .append(nullSafe(s.courseName())).append("》大纲：").append(nullSafe(s.chunkText())).append("\n"));
+        }
         return sb.toString();
     }
 

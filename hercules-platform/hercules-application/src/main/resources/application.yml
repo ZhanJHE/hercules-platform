@@ -33,6 +33,10 @@ mybatis-plus:
 # ===== 阶段 D：Spring AI（GLM OpenAI 兼容接入）=====
 # api-key 经 application-local.yml / GLM_API_KEY 环境变量提供，勿提交
 spring.ai:
+  # 阶段 E：关闭 OpenAI embedding 自动装配——RAG 向量化用本地 ONNX（hercules-rag），
+  # 避免产生第二个 EmbeddingModel Bean；chat 用 ChatModel，不受影响
+  model:
+    embedding: none
   openai:
     base-url: https://open.bigmodel.cn/api/paas
     chat:
@@ -72,6 +76,26 @@ hercules:
     max-sessions: 500    # 内存会话数上限，达到上限淘汰最旧会话（历史/待确认/归属一并清除）
     # LLM 超时：glm-4.5-air 为思考型模型，首包 18~32s 波动（实测），过短会误杀正常生成
     timeout-seconds: 90
+  rag:                   # 阶段 E：RAG 向量增强检索（FR-MA-03 依赖）
+    # 默认关闭：本机直装模式是普通 Redis（无 RediSearch），RAG 仅容器形态（redis-stack）开启；
+    # 容器部署经环境变量 HERCULES_RAG_ENABLED=true 覆盖
+    enabled: false
+    index-on-startup: true   # 启动建索引（需 enabled；false 时仅 debug/rag-reindex 手动重建）
+    top-k: 5                 # 每次检索返回片段数上限
+    min-score: 0.6           # 相似度阈值 [0,1]，低于阈值不返回
+    chunk-size: 256          # 大纲切块大小（字符数；当前语料 300~500 字，多数课程 1~2 块）
+    chunk-overlap: 32        # 相邻块重叠（字符数）
+    index-name: hercules-course-syllabus  # RediSearch 索引名
+    prefix: "rag:course:"    # 向量文档 Redis 键前缀（与缓存键 course:* 等无冲突）
+    index-lock-ttl-seconds: 300  # 建索引互斥锁 TTL（防多实例并发重建）
+    embedding:
+      model: bge-small-zh-v1.5   # 本地 ONNX embedding 模型（零外部调用）
+      dimensions: 512            # 向量维度（bge-small-zh-v1.5=512；改维度需先 DROP INDEX）
+      # ONNX 模型文件目录（须含 tokenizer.json 与 model.onnx）：相对 user.dir 或绝对路径；
+      # 容器经 HERCULES_RAG_EMBEDDING_ONNX_MODEL_DIR=file:/app/models 注入（Dockerfile COPY 挂载）
+      onnx-model-dir: hercules-rag/models
+      # bge v1.5 检索惯例：查询侧加指令前缀、文档侧不加；置空可关闭
+      query-instruction: "为这个句子生成表示以用于检索相关文章："
   auth:
     access-ttl: 30m        # Access Token（JWT）有效期
     refresh-ttl: 7d        # Refresh Token（Redis）有效期

@@ -14,6 +14,10 @@
 # --- 测试数据生成器产物（TSV 不入库，generate.py 入库） ---
 tools/data-gen/output/
 
+# --- 阶段 E：RAG 本地 ONNX 模型文件（约 95MB，不入库；获取步骤见 hercules-rag/models/README.md） ---
+hercules-platform/hercules-rag/models/model*.onnx
+hercules-platform/hercules-rag/models/tokenizer.json
+
 # --- JMeter 压测本地产物（数字已写入 开发文档/测试报告.md §六，不入库） ---
 hercules-platform/loadtest/jmeter-runtime/
 hercules-platform/loadtest/results/

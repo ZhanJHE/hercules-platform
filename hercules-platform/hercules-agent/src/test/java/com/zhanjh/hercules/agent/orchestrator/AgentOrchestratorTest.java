@@ -2,6 +2,7 @@ package com.zhanjh.hercules.agent.orchestrator;
 
 import com.zhanjh.hercules.agent.config.AgentProperties;
 import com.zhanjh.hercules.agent.core.ExecutionAgent;
+import com.zhanjh.hercules.agent.core.NoopRagPort;
 import com.zhanjh.hercules.agent.core.RecommendationAgent;
 import com.zhanjh.hercules.agent.core.RoutingAgent;
 import com.zhanjh.hercules.agent.core.SchedulingAgent;
@@ -70,7 +71,7 @@ class AgentOrchestratorTest {
         history = new ConversationHistory(props);
         SchedulingAgent schedulingAgent = new SchedulingAgent();
         RecommendationAgent recommendationAgent =
-                new RecommendationAgent(courseQueryPort, enrollmentPort, schedulingAgent);
+                new RecommendationAgent(courseQueryPort, enrollmentPort, schedulingAgent, new NoopRagPort());
         ExecutionAgent executionAgent = new ExecutionAgent(courseQueryPort, enrollmentPort);
         orchestrator = new AgentOrchestrator(new RoutingAgent(llm), recommendationAgent, schedulingAgent,
                 executionAgent, llm, courseQueryPort, enrollmentPort, history,
@@ -115,7 +116,7 @@ class AgentOrchestratorTest {
         AgentProperties disabledProps = new AgentProperties();
         disabledProps.setEnabled(false);
         RecommendationAgent recommendationAgent =
-                new RecommendationAgent(courseQueryPort, enrollmentPort, new SchedulingAgent());
+                new RecommendationAgent(courseQueryPort, enrollmentPort, new SchedulingAgent(), new NoopRagPort());
         AgentOrchestrator disabled = new AgentOrchestrator(new RoutingAgent(llm), recommendationAgent,
                 new SchedulingAgent(), new ExecutionAgent(courseQueryPort, enrollmentPort), llm,
                 courseQueryPort, enrollmentPort, history, new AgentTraceWriter(traceMapper, disabledProps), disabledProps);

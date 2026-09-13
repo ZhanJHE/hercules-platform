@@ -8,6 +8,9 @@ import com.zhanjh.hercules.common.R;
 import com.zhanjh.hercules.mapper.CourseOfferingMapper;
 import com.zhanjh.hercules.model.CacheVersion;
 import com.zhanjh.hercules.model.CourseOffering;
+import com.zhanjh.hercules.rag.config.RagProperties;
+import com.zhanjh.hercules.rag.core.RagRuntime;
+import com.zhanjh.hercules.rag.indexer.SyllabusIndexer;
 import com.zhanjh.hercules.sync.clock.ClockRelation;
 import com.zhanjh.hercules.sync.clock.VectorClock;
 import com.zhanjh.hercules.sync.model.VersionedValue;
@@ -15,6 +18,8 @@ import com.zhanjh.hercules.sync.producer.InProcessEventBusProducer;
 import com.zhanjh.hercules.sync.support.VersionReader;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -31,11 +36,13 @@ import java.util.Map;
  * 演示对象改为<b>开课班次</b>（t_course_offering）的容量字段——并发改容量与真实写路径
  * （选课扣已选人数）同表，字段级 LWW 合并语义一致。
  *
- * <p>提供两个钩子：
+ * <p>提供钩子：
  * <ul>
  *   <li>POST /api/v1/debug/simulate-conflict —— 模拟另一节点（node-sim）并发写同一班次，
  *       构造向量时钟 CONCURRENT 冲突，演示字段级 LWW 合并；</li>
- *   <li>POST /api/v1/debug/evict-local —— 仅失效本机 L1，演示「L1 失效 → L2 Redis 回填」。</li>
+ *   <li>POST /api/v1/debug/evict-local —— 仅失效本机 L1，演示「L1 失效 → L2 Redis 回填」；</li>
+ *   <li>GET /api/v1/debug/rag-status + POST /api/v1/debug/rag-reindex —— RAG 状态查询与
+ *       手动重建索引（阶段 E，RAG 未启用时返回提示不报错）。</li>
  * </ul>
  *
  * <p>演示语义说明：simulate-conflict 只发布版本、不写 t_course_offering——模拟值仅进入缓存与
@@ -80,22 +87,40 @@ public class DebugController {
     /** 缓存门面：提供仅失效 L1 的 evict-local 钩子 */
     private final CacheManager cacheManager;
 
+    /** RAG 配置（无条件注册；RAG 关闭时仍可读 enabled=false 供状态端点展示）。 */
+    private final ObjectProvider<RagProperties> ragProps;
+
+    /** RAG 运行时（仅 hercules.rag.enabled=true 时注册，惰性初始化）。 */
+    private final ObjectProvider<RagRuntime> ragRuntime;
+
+    /** 大纲索引器（仅 enabled 时注册，手动重建用）。 */
+    private final ObjectProvider<SyllabusIndexer> syllabusIndexer;
+
     /**
      * 构造注入。
      *
-     * @param offeringMapper 开课班次表访问接口
-     * @param versionReader  存量版本读取器
-     * @param producer       版本变更生产者
-     * @param cacheManager   缓存门面（提供仅失效 L1 的钩子）
+     * @param offeringMapper  开课班次表访问接口
+     * @param versionReader   存量版本读取器
+     * @param producer        版本变更生产者
+     * @param cacheManager    缓存门面（提供仅失效 L1 的钩子）
+     * @param ragProps        RAG 配置提供器（可为空）
+     * @param ragRuntime      RAG 运行时提供器（RAG 关闭时为空）
+     * @param syllabusIndexer 大纲索引器提供器（RAG 关闭时为空）
      */
     public DebugController(CourseOfferingMapper offeringMapper,
                            VersionReader versionReader,
                            InProcessEventBusProducer producer,
-                           CacheManager cacheManager) {
+                           CacheManager cacheManager,
+                           ObjectProvider<RagProperties> ragProps,
+                           ObjectProvider<RagRuntime> ragRuntime,
+                           ObjectProvider<SyllabusIndexer> syllabusIndexer) {
         this.offeringMapper = offeringMapper;
         this.versionReader = versionReader;
         this.producer = producer;
         this.cacheManager = cacheManager;
+        this.ragProps = ragProps;
+        this.ragRuntime = ragRuntime;
+        this.syllabusIndexer = syllabusIndexer;
     }
 
     /**
@@ -194,6 +219,60 @@ public class DebugController {
         cacheManager.invalidateLocal(key);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("evicted", key);
+        return R.ok(data);
+    }
+
+    /**
+     * RAG 状态查询（阶段 E）：返回开关、运行时状态与索引标记。
+     *
+     * <p>RAG 关闭时返回 {@code enabled=false,status=DISABLED}（不触发初始化）；
+     * 开启时触发惰性初始化（首次调用即构建 embedding/向量库）。
+     *
+     * @return 状态信息
+     */
+    @GetMapping("/rag-status")
+    public R<Map<String, Object>> ragStatus() {
+        Map<String, Object> data = new LinkedHashMap<>();
+        RagProperties props = ragProps.getIfAvailable();
+        RagRuntime runtime = ragRuntime.getIfAvailable();
+        boolean enabled = props != null && props.isEnabled();
+        data.put("enabled", enabled);
+        if (enabled && runtime != null) {
+            runtime.ensureReady();
+            data.put("status", runtime.getStatus().name());
+            data.put("indexedDocs", runtime.getMetrics().getIndexedDocs());
+        } else {
+            data.put("status", "DISABLED");
+        }
+        SyllabusIndexer indexer = syllabusIndexer.getIfAvailable();
+        if (indexer != null) {
+            String marker = indexer.readStatus();
+            data.put("indexMarker", marker == null ? "（未建索引）" : marker);
+        }
+        return R.ok(data);
+    }
+
+    /**
+     * RAG 手动重建索引（阶段 E）：忽略标记、清理旧文档后全量重建。
+     *
+     * <p>供运维在数据更新后强制刷新；RAG 未启用时返回统一提示（HTTP 200，message 说明）。
+     *
+     * @return 重建结果（docs=写入文档数，message=结果说明）
+     */
+    @PostMapping("/rag-reindex")
+    public R<Map<String, Object>> ragReindex() {
+        SyllabusIndexer indexer = syllabusIndexer.getIfAvailable();
+        if (indexer == null) {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("ok", false);
+            data.put("message", "RAG 未启用（hercules.rag.enabled=false），无法重建索引");
+            return R.ok(data);
+        }
+        SyllabusIndexer.IndexResult result = indexer.reindex(true);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("ok", result.ok());
+        data.put("docs", result.docs());
+        data.put("message", result.message());
         return R.ok(data);
     }
 }

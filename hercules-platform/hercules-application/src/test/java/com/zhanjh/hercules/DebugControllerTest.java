@@ -11,6 +11,7 @@ import com.zhanjh.hercules.sync.clock.VectorClock;
 import com.zhanjh.hercules.sync.model.VersionedValue;
 import com.zhanjh.hercules.sync.producer.InProcessEventBusProducer;
 import com.zhanjh.hercules.sync.support.VersionReader;
+import org.springframework.beans.factory.ObjectProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,6 +23,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -66,7 +68,20 @@ class DebugControllerTest {
 
     @BeforeEach
     void setUp() {
-        controller = new DebugController(offeringMapper, versionReader, producer, cacheManager);
+        // 阶段 E：RAG 端点经 ObjectProvider 注入；测试按 RAG 关闭（mock 的 getIfAvailable 返回 null）覆盖
+        controller = new DebugController(offeringMapper, versionReader, producer, cacheManager,
+                emptyProvider(), emptyProvider(), emptyProvider());
+    }
+
+    /**
+     * 空 ObjectProvider：getIfAvailable() 返回 null，模拟 RAG 组件未装配（enabled=false）。
+     *
+     * @param <T> 类型
+     * @return mock 提供器
+     */
+    @SuppressWarnings("unchecked")
+    private static <T> ObjectProvider<T> emptyProvider() {
+        return mock(ObjectProvider.class);
     }
 
     /**
@@ -199,5 +214,27 @@ class DebugControllerTest {
         assertThat(response.data().get("relation")).isEqualTo("CONCURRENT");
         assertThat((String) response.data().get("effect")).contains("字段级合并");
         assertThat(response.data().get("storedClock")).isEqualTo("{\"node-1\":3}");
+    }
+
+    // ===== 阶段 E：RAG 端点（RAG 关闭口径，ObjectProvider 为空）=====
+
+    /**
+     * 验证点：RAG 未启用时状态端点如实返回 disabled + DISABLED，不抛错。
+     */
+    @Test
+    void ragStatusReportsDisabledWhenNotConfigured() {
+        var response = controller.ragStatus();
+        assertThat(response.data().get("enabled")).isEqualTo(Boolean.FALSE);
+        assertThat(response.data().get("status")).isEqualTo("DISABLED");
+    }
+
+    /**
+     * 验证点：RAG 未启用时重建端点返回提示而非异常。
+     */
+    @Test
+    void ragReindexReportsDisabledWhenNotConfigured() {
+        var response = controller.ragReindex();
+        assertThat(response.data().get("ok")).isEqualTo(Boolean.FALSE);
+        assertThat((String) response.data().get("message")).contains("未启用");
     }
 }
